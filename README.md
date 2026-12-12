@@ -6,7 +6,7 @@ A dashboard that tracks 10Y sovereign spreads against bank-stress indicators for
 * stress-tests spreads against changes in vital economic data (policy rate, inflation, unemployment, debt/GDP, growth)
 * runs a paper-trading layer that backtests and books spread-widening and spread-tightening signals.
 
-All data extraction and modelling is done in **numpy**: raw CSV/JSON is parsed straight into `datetime64`/`float64` arrays, with no pandas. Charts use Plotly (interactive) and matplotlib (static).
+**pandas** loads, aligns and resamples the data: `read_csv`, `reindex`, `resample`, `ffill` and time interpolation into monthly and daily DataFrames. **numpy** does the models and arithmetic: rolling statistics, the doom-loop score, the VAR and bootstrap, the regressions and the backtest. The hand-off is `data.Panel`, a thin DataFrame wrapper whose `P[col]` returns a float64 array. Charts use Plotly (interactive) and matplotlib (static).
 
 ```bash
 pip install -r requirements.txt
@@ -25,7 +25,7 @@ python run.py --no-feedback   # stress tests without doom-loop amplification
 | File | What it does |
 |---|---|
 | `doomloop/config.py` | Countries, data-series IDs, **bank balance-sheet assumptions**, palette |
-| `doomloop/data.py` | Fetches the data, parses it with numpy, aligns it onto monthly and daily grids, saves `data/panel_*.npz` |
+| `doomloop/data.py` | Fetches the data, parses it into pandas Series, aligns and resamples it into monthly and daily DataFrames, saves `data/panel_*.pkl` |
 | `doomloop/analytics.py` | Spreads, causal rolling stats, bank-stress index, doom-loop score |
 | `doomloop/transmission.py` | VAR(1) and impulse responses, macro stress regression, CET1 transmission, scenarios |
 | `doomloop/backtest.py` | Signal engine, P&L with carry and costs, metrics, parameter sweep, persistent `PaperBook` ledger |
