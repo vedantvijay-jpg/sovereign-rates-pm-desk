@@ -23,6 +23,7 @@ BLOTTER = ROOT / "ledger" / "trades.csv"
 MARKS = ROOT / "ledger" / "marks.csv"     # your own quotes: id,date,level_bp
 FIELDS = ["id", "instrument", "side", "dv01", "entry_date", "entry_level_bp", "thesis",
           "target_bp", "stop_bp", "expires", "basis_bp",
+          "model_reason", "my_view", "wrong_if",
           "model_side_at_entry", "model_edge_at_entry", "conviction_at_entry",
           "exit_date", "exit_level_bp", "realised_pnl", "exit_reason", "status"]
 
@@ -109,9 +110,24 @@ def _resolve_levels(r: dict, sgn: int, entry: float, target, stop):
     return t, s_
 
 
+MODEL_BLINDSPOTS = "The model has no data on issuance, debt maturity, ratings or politics."
+
+
+def model_reason(r: dict) -> str:
+    """The model's own case at entry, generated from its snapshot (not written by hand)."""
+    cv = r["conviction"]
+    sgn = 1 if r["model_side"] == r["falls_side"] else -1          # describe from the favoured side
+    carry, ev = sgn * r["carry_eq_bp"], sgn * -r["ev_bp"]
+    driver = ("mostly carry" if abs(carry) > 2 * abs(ev) else "mostly direction" if abs(ev) > 2 * abs(carry)
+              else "carry and direction")
+    return (f"{cv['tier']} conviction ({cv['pctl']:.0f}th pctl) for a {r['model_side']}: edge {abs(r['edge']):.2f}σ over 3m, "
+            f"{driver} (carry {carry:+.1f}bp, directional {ev:+.1f}bp). {MODEL_BLINDSPOTS}")
+
+
 def open_trade(res: dict, instrument: str, side: str, dv01: float, thesis: str = "",
                level: float | None = None, on: str | None = None,
-               target=None, stop=None, expires: str | None = None, paths: dict | None = None) -> dict:
+               target=None, stop=None, expires: str | None = None, paths: dict | None = None,
+               my_view: str = "", wrong_if: str = "") -> dict:
     r = res[instrument]; sgn = _sign(instrument, side)
     ref = model_level_at(paths, instrument, on or str(date.today()))
     entry = level if level is not None else (ref if ref is not None else r["level_bp"])
@@ -123,6 +139,7 @@ def open_trade(res: dict, instrument: str, side: str, dv01: float, thesis: str =
            "entry_level_bp": f"{entry:.2f}", "thesis": thesis,
            "target_bp": "" if tgt is None else f"{tgt:.2f}", "stop_bp": "" if stp is None else f"{stp:.2f}",
            "expires": expires or "", "basis_bp": f"{basis:.2f}",
+           "model_reason": model_reason(r), "my_view": my_view, "wrong_if": wrong_if,
            "model_side_at_entry": r["model_side"], "model_edge_at_entry": f"{r['edge']:+.3f}",
            "conviction_at_entry": r["conviction"]["tier"], "exit_date": "", "exit_level_bp": "",
            "realised_pnl": "", "exit_reason": "", "status": "open"}
@@ -257,8 +274,9 @@ def html_section(b: dict, public: bool = False) -> str:
                     f"{x['level_now']:.1f} <span class='se'>{x['asof']} · {x['mark_source']}</span>",
                     tgt(x), f"<b>{x['pnl_bp']:+.1f} bp</b>",
                     f"{x['mtm'] / 1e3:+.1f}k <span class='se'>@ {float(x['dv01']):,.0f}/bp</span>",
-                    f"{x['model_side_at_entry']} <span class='se'>[{x['conviction_at_entry']}]</span>",
-                    html.escape(x["thesis"])]) for x in b["open"])
+                    f"<span class='se'>MODEL:</span> {html.escape(x.get('model_reason') or (x['model_side_at_entry'] + ' [' + x['conviction_at_entry'] + ']'))}",
+                    f"<span class='se'>MINE:</span> {html.escape(x.get('my_view') or x['thesis'])}",
+                    html.escape(x.get("wrong_if") or "–")]) for x in b["open"])
     c = "".join(tr([f"{html.escape(x['instrument'])} {x['side']}", f"{x['entry_date']} → {x['exit_date']}",
                     f"{float(x['entry_level_bp']):.1f} → {float(x['exit_level_bp']):.1f} <span class='se'>{x['exit_reason']}</span>",
                     f"<b>{x['pnl_bp']:+.1f} bp</b>", f"{x['pnl'] / 1e3:+.1f}k",
@@ -273,19 +291,28 @@ def html_section(b: dict, public: bool = False) -> str:
     return f"""<section id="book"><h2>{title}</h2>
 <p class="lede">{lede} Total P&L {tot_bp:+.1f} bp (open {b['open_mtm'] / 1e3:+.1f}k at paper size).</p>
 <div class="card"><table class="num"><thead><tr><th>Call</th><th>Opened</th><th>Entry (bp)</th><th>Now</th><th>Target / stop</th>
-<th>P&L (bp, incl. carry)</th><th>P&L at paper size</th><th>Model at entry</th><th>Thesis</th></tr></thead>
-<tbody>{o or '<tr><td colspan=9>No open calls</td></tr>'}</tbody></table></div>
+<th>P&L (bp, incl. carry)</th><th>P&L at paper size</th><th>Model's reason (at entry, automatic)</th><th>My discretionary reasons</th><th>Wrong if…</th></tr></thead>
+<tbody>{o or '<tr><td colspan=10>No open calls</td></tr>'}</tbody></table>
+<p class="note">The model's reason is generated from its own readings at entry. My reasons cover things the model cannot see (issuance, debt maturity, politics), so they are shown separately.</p></div>
 {f'<div class="card"><table class="num"><thead><tr><th>Call</th><th>Dates</th><th>Levels</th><th>P&L (bp)</th><th>P&L</th><th>vs model</th><th>Thesis</th></tr></thead><tbody>{c}</tbody></table><p class="note">{summ}</p></div>' if b['closed'] else ''}
 </section>"""
+
+
+def model_short(reason: str) -> str:
+    import re
+    m = re.match(r"^(\w+) conviction \((\d+)th pctl\).*?(mostly carry|mostly direction|carry and direction)", reason or "")
+    return f"{m.group(1)} ({m.group(2)}th), {m.group(3)}" if m else ""
 
 
 def to_public(b: dict) -> dict:
     """Book summary for the public JSON / Marketpad widget."""
     keep = ("instrument", "side", "entry_date", "entry_level_bp", "target_bp", "stop_bp", "expires", "thesis",
-            "conviction_at_entry", "model_side_at_entry")
-    return {"open": [{**{k: x[k] for k in keep}, "level_now": x["level_now"], "asof": x["asof"],
+            "conviction_at_entry", "model_side_at_entry", "model_reason", "my_view", "wrong_if")
+    return {"open": [{**{k: x[k] for k in keep}, "model_short": model_short(x.get("model_reason")),
+                      "level_now": x["level_now"], "asof": x["asof"],
                       "mark_source": x["mark_source"], "pnl_bp": x["pnl_bp"]} for x in b["open"]],
-            "closed": [{**{k: x[k] for k in keep}, "exit_date": x["exit_date"], "exit_level_bp": x["exit_level_bp"],
+            "closed": [{**{k: x[k] for k in keep}, "model_short": model_short(x.get("model_reason")),
+                        "exit_date": x["exit_date"], "exit_level_bp": x["exit_level_bp"],
                         "exit_reason": x["exit_reason"], "pnl_bp": x["pnl_bp"]} for x in b["closed"]]}
 
 
@@ -299,7 +326,8 @@ def marketpad_html(res: dict, paths: dict | None = None) -> str:
         return f"<b>{html.escape(x['instrument'])} {html.escape(x['side'])}</b><br><small>{' · '.join(bits)}</small>"
 
     def wrong_if(x):
-        inst = INSTRUMENTS[x["instrument"]]
+        if x.get("wrong_if"):
+            return html.escape(x["wrong_if"])
         if x["stop_bp"]:
             direction = "above" if _sign(x["instrument"], x["side"]) > 0 else "below"
             return f"{html.escape(x['instrument'])} goes {direction} {float(x['stop_bp']):+.0f}bp"
@@ -315,7 +343,14 @@ def marketpad_html(res: dict, paths: dict | None = None) -> str:
         return f"Closed {x['exit_date']}: {why}, {moved:+.0f}bp {'✓' if moved > 0 else '✗'}"
 
     rows = sorted(load(), key=lambda x: x["entry_date"], reverse=True)
-    body = "".join(f"<tr><td>{x['entry_date']}</td><td>{call_cell(x)}</td><td>{html.escape(x['thesis'])}</td>"
+    def thesis_cell(x):
+        if not (x.get("model_reason") or x.get("my_view")):
+            return html.escape(x["thesis"])
+        return (f"<b>Model:</b> {html.escape(x.get('model_reason', ''))}<br>"
+                f"<b>My view:</b> {html.escape(x.get('my_view') or x['thesis'])}")
+
+    body = "".join(f"<tr><td>{x['entry_date']}</td><td>{call_cell(x)}</td><td>{thesis_cell(x)}</td>"
                    f"<td>{wrong_if(x)}</td><td>{status(x)}</td></tr>" for x in rows)
-    return ("<table>\n<thead><tr><th>Opened</th><th>Call</th><th>Thesis</th><th>Wrong if…</th><th>Status</th></tr></thead>\n"
-            f"<tbody>{body}</tbody>\n</table>")
+    out = ("<table>\n<thead><tr><th>Opened</th><th>Call</th><th>Thesis</th><th>Wrong if…</th><th>Status</th></tr></thead>\n"
+           f"<tbody>{body}</tbody>\n</table>")
+    return out.encode("ascii", "xmlcharrefreplace").decode()   # safe on pages without a UTF-8 declaration

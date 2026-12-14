@@ -32,6 +32,8 @@ def main():
     o.add_argument("--target", help="take-profit level in bp, or 'auto'")
     o.add_argument("--stop", help="stop-loss level in bp, or 'auto'")
     o.add_argument("--expires", help="close automatically on this date (YYYY-MM-DD)")
+    o.add_argument("--my-view", default="", help="your discretionary reasons (shown separately from the model's)")
+    o.add_argument("--wrong-if", default="", help="what would prove the call wrong")
     c = sub.add_parser("close"); c.add_argument("id"); c.add_argument("--level", type=float); c.add_argument("--date")
     sub.add_parser("list"); sub.add_parser("export")
     mk = sub.add_parser("mark"); mk.add_argument("id"); mk.add_argument("level", type=float); mk.add_argument("--date")
@@ -41,7 +43,8 @@ def main():
 
     res, _, paths = pm_results(with_paths=True)
     if a.cmd == "open":
-        row = BK.open_trade(res, a.instrument, a.side, a.dv01, a.thesis, a.level, a.date, a.target, a.stop, a.expires, paths)
+        row = BK.open_trade(res, a.instrument, a.side, a.dv01, a.thesis, a.level, a.date, a.target, a.stop, a.expires, paths,
+                            my_view=a.my_view, wrong_if=a.wrong_if)
         r = res[a.instrument]
         print(f"opened #{row['id']}: {row['side']} {row['instrument']} DV01 {float(row['dv01']):,.0f} at "
               f"{row['entry_level_bp']} bp. Model: {r['model_side']} [{r['conviction']['tier']}, edge {r['edge']:+.2f}σ]"

@@ -32,11 +32,14 @@
     const pnlTotal = calls.reduce((a, c) => a + (c.pnl_bp || 0), 0);
     el.innerHTML = `
       ${calls.length ? `<p><b>My calls: live P&amp;L</b> <span class="small">(paper, marked to market incl. carry; total ${f(pnlTotal, 1)}bp)</span></p>
-      <table><tr><th>Call</th><th>Opened</th><th>Entry</th><th>Now</th><th>Target / stop</th><th>P&amp;L</th></tr>
+      <table><tr><th>Call</th><th>Opened</th><th>Entry</th><th>Now</th><th>Target / stop</th><th>P&amp;L</th><th>Model's reason</th><th>My reasons</th></tr>
         ${calls.map(c => `<tr><td>${c.instrument} ${c.side}</td><td>${c.entry_date}</td><td>${f(+c.entry_level_bp, 0, false)}</td>
           <td>${c.st === "Open" ? f(c.level_now, 1, false) + ` <span class="small">${c.asof}</span>` : `closed ${c.exit_date} (${c.exit_reason})`}</td>
           <td>${c.target_bp ? f(+c.target_bp, 0, false) : "&ndash;"} / ${c.stop_bp ? f(+c.stop_bp, 0, false) : "&ndash;"}</td>
-          <td><b>${f(c.pnl_bp, 1)}bp</b></td></tr>`).join("")}</table>` : ""}
+          <td><b>${f(c.pnl_bp, 1)}bp</b></td>
+          <td class="small">${c.model_short || c.conviction_at_entry}</td>
+          <td class="small">${c.my_view || c.thesis}</td></tr>`).join("")}</table>
+      <p class="small">Model's reason = the model's own reading at entry (it has no issuance, debt-maturity or political data). My reasons = my discretionary view.</p>` : ""}
       ${late.length ? `<div class="warn">&#9888; ${late.length} data source(s) are late; some readings may be stale.</div>` : ""}
       <p><b>Doom-loop regime</b> <span class="small">(sovereign and bank stress both elevated and moving together)</span></p>
       <table><tr><th>Country</th><th>Regime</th><th>Score</th><th>Bank stress (z)</th><th>As of</th></tr>
