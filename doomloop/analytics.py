@@ -151,4 +151,4 @@ def doom_loop(P: Panel, c: str, corr_window: int = 24) -> dict[str, np.ndarray]:
 
 
 def monitor_all(M: Panel) -> dict[str, dict]:
-    return {c: doom_loop(M, c) for c in C.COUNTRIES}
+    return {c: doom_loop(M, c) for c in C.DOOM_COUNTRIES}

@@ -39,13 +39,13 @@ def main():
     mon = A.monitor_all(M)
     trans = {c: T.fit_transmission(M, c, bands=False) for c in C.COUNTRIES}
     stress = T.run_stress(M, T.StressModel.fit(M), trans)
-    res = E.analyse_all(I.build_all(M, mon), M.dates, stress)
+    res, meta = E.analyse_all(I.build_all(M, mon), M.dates, stress)
     views = PM.load_views()
     if a.instrument and a.view is not None:
         views[a.instrument] = {**views.get(a.instrument, {}), "expected_bp": a.view}
     if a.instrument and a.weight is not None:
         views.setdefault(a.instrument, {})["weight"] = a.weight
-    print(PM.text_report(res, views, a.instrument))
+    print(PM.text_report(res, views, meta, a.instrument))
 
 
 if __name__ == "__main__":

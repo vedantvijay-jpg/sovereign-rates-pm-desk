@@ -4,11 +4,13 @@ Everything that is an *assumption* rather than downloaded data lives here so it 
 be reviewed and recalibrated in one place.
 """
 
-COUNTRIES = ["IT", "FR", "UK", "US", "JP"]
+COUNTRIES = ["IT", "FR", "UK", "US", "JP"]          # core: full dashboard + stress tests
+PERIPHERY = ["ES", "PT", "GR"]                      # extra euro periphery: doom loop + PM sheet
+DOOM_COUNTRIES = COUNTRIES + PERIPHERY
 BENCHMARK = "DE"  # 10Y Bund = euro-area risk-free anchor
 
 NAMES = {"IT": "Italy", "FR": "France", "UK": "United Kingdom", "US": "United States",
-         "JP": "Japan", "DE": "Germany"}
+         "JP": "Japan", "DE": "Germany", "ES": "Spain", "PT": "Portugal", "GR": "Greece"}
 
 # Fixed categorical order (colour follows the entity, never its rank).
 COLORS = {"IT": "#257de0", "FR": "#f47230", "UK": "#00b894", "US": "#f2a600",
@@ -26,27 +28,36 @@ MOF_HIST = "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/hi
 MOF_CUR = "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/jgbcme.csv"
 YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/{}?period1=631152000&period2=4102444800&interval=1d"
 OECD_CPI = ("https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/"
-            "ITA+FRA+GBR+JPN+USA.M.N.CPI.PA._T.N.GY?startPeriod=1990-01&format=csv")
+            "ITA+FRA+GBR+JPN+USA+ESP+PRT+GRC+DEU.M.N.CPI.PA._T.N.GY?startPeriod=1990-01&format=csv")
 
 # Monthly 10Y benchmark yields (long history, covers 2008-12 crisis)
 MONTHLY_YIELDS = {
     "IT": ("ecb", "IRS/M.IT.L.L40.CI.0000.EUR.N.Z"),
     "FR": ("ecb", "IRS/M.FR.L.L40.CI.0000.EUR.N.Z"),
     "DE": ("ecb", "IRS/M.DE.L.L40.CI.0000.EUR.N.Z"),
+    "ES": ("ecb", "IRS/M.ES.L.L40.CI.0000.EUR.N.Z"),
+    "PT": ("ecb", "IRS/M.PT.L.L40.CI.0000.EUR.N.Z"),
+    "GR": ("ecb", "IRS/M.GR.L.L40.CI.0000.EUR.N.Z"),
     # UK / US / JP monthly = monthly mean of the daily series below
 }
 # Daily 10Y yields (where free daily data exists; no free daily BTP/OAT feed)
 DAILY_YIELDS = {
-    "US": ("yahoo", "^TNX"),   # CBOE 10Y Treasury yield index (%)
+    "US": ("ust", "10 Yr"),     # official US Treasury par yield curve
     "UK": ("boe", "IUDMNZC"),
     "JP": ("mof", "10Y"),
     "DE": ("buba", "D.I.ZST.ZI.EUR.S1311.B.A604.R10XX.R.A.A._Z._Z.A"),
 }
-EXTRA_DAILY = {"US30Y": ("yahoo", "^TYX"), "JP30Y": ("mof", "30Y")}
+# Extra tenors: curves + market-implied policy path (2Y vs policy rate). No free BoE
+# 2Y series was found, so the UK uses 5Y (BoE nominal zero-coupon) for its short leg.
+EXTRA_DAILY = {"US 30Y": ("ust", "30 Yr"), "US 2Y": ("ust", "2 Yr"), "JP 30Y": ("mof", "30Y"),
+               "JP 2Y": ("mof", "2Y"), "DE 2Y": ("buba", "D.I.ZST.ZI.EUR.S1311.B.A604.R02XX.R.A.A._Z._Z.A"),
+               "UK 5Y": ("boe", "IUDSNZC")}
+UST_CURVE = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
+             "daily-treasury-rates.csv/all/all?type=daily_treasury_yield_curve&field_tdr_date_value=all&page&_format=csv")
 
 # ECB Composite Indicator of Systemic Stress (daily, 0-1). No Japan series.
 CISS = {c: f"CISS/D.{k}.Z0Z.4F.EC.SS_CIN.IDX"
-        for c, k in {"IT": "IT", "FR": "FR", "UK": "GB", "US": "US"}.items()}
+        for c, k in {"IT": "IT", "FR": "FR", "UK": "GB", "US": "US", "PT": "PT"}.items()}
 
 # Global risk gauges (Yahoo): equity implied vol and ICE BofA MOVE (Treasury implied vol)
 GLOBAL_RISK = {"VIX": "^VIX", "MOVE": "^MOVE"}
@@ -58,36 +69,49 @@ BANKS = {
     "UK": ["HSBA.L", "BARC.L", "LLOY.L", "NWG.L"],
     "US": ["JPM", "BAC", "C", "WFC"],
     "JP": ["8306.T", "8316.T", "8411.T"],
+    "ES": ["SAN.MC", "BBVA.MC", "CABK.MC"],
+    "PT": ["BCP.LS"],
+    "GR": ["ETE.AT", "EUROB.AT", "TPEIR.AT"],
 }
 
 # Macro drivers. FRED throttles scripted clients hard, so macro comes from OECD SDMX,
 # including the OECD Economic Outlook (annual, with projections for the current year).
 OECD = "https://sdmx.oecd.org/public/rest/data/{}?startPeriod=1990-01&format=csv"
-OECD_UNEMP = "OECD.SDD.TPS,DSD_LFS@DF_IALFS_UNE_M,1.0/ITA+FRA+GBR+JPN+USA..._Z.Y._T.Y_GE15..M"
-OECD_SHORT = "OECD.SDD.STES,DSD_STES@DF_FINMARK,4.0/ITA+FRA+GBR+JPN+USA.M.IR3TIB.PA....."
-OECD_EO = "OECD.ECO.MAD,DSD_EO@DF_EO,/ITA+FRA+GBR+JPN+USA.{}.A"
+OECD_UNEMP = "OECD.SDD.TPS,DSD_LFS@DF_IALFS_UNE_M,1.0/ITA+FRA+GBR+JPN+USA+ESP+PRT+GRC+DEU..._Z.Y._T.Y_GE15..M"
+OECD_SHORT = "OECD.SDD.STES,DSD_STES@DF_FINMARK,4.0/ITA+FRA+GBR+JPN+USA+ESP+PRT+GRC+DEU.M.IR3TIB.PA....."
+OECD_EO = "OECD.ECO.MAD,DSD_EO@DF_EO,/ITA+FRA+GBR+JPN+USA+ESP+PRT+GRC+DEU.{}.A"
 EO_DEBT, EO_GDP, EO_CPI = "GGFLQ", "GDPV_ANNPCT", "CPI_YTYPCT"
 #  GGFLQ: general-government gross financial liabilities, % GDP (OECD definition,
 #  higher than Maastricht debt for some countries); GDPV_ANNPCT: real GDP growth.
 # Monthly CPI (y/y): ECB HICP for euro members, OECD for UK/US; Japan's OECD monthly
 # series stops in 2021 and is extended with the Economic Outlook annual figure.
-ECB_HICP = {"IT": "ICP/M.IT.N.000000.4.ANR", "FR": "ICP/M.FR.N.000000.4.ANR"}
+ECB_HICP = {c: f"ICP/M.{c}.N.000000.4.ANR" for c in ("IT", "FR", "ES", "PT", "GR", "DE")}
+MACRO_COUNTRIES = DOOM_COUNTRIES + ["DE"]
 # ECB's annual-rate HICP series ends Dec-2025 (ECOICOP v2 switch): splice Eurostat
 EUROSTAT_HICP = ("https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_minr"
                  "?geo={}&unit=RCH_A&coicop18=TOTAL&format=JSON")
-OECD_CODES = {"ITA": "IT", "FRA": "FR", "GBR": "UK", "JPN": "JP", "USA": "US"}
+OECD_CODES = {"ITA": "IT", "FRA": "FR", "GBR": "UK", "JPN": "JP", "USA": "US",
+              "ESP": "ES", "PRT": "PT", "GRC": "GR", "DEU": "DE"}
 
 # Sovereign stress metric used in the doom-loop monitor. Euro members cannot print
 # their own currency, so the redenomination/credit channel shows up in the spread to
 # Bunds. For own-currency sovereigns the bank channel is duration loss on the yield
 # level itself (cf. US regional banks 2023, UK LDI 2022, JGB normalisation).
-SOV_METRIC = {"IT": "IT-DE", "FR": "FR-DE", "UK": "UK 10Y", "US": "US 10Y", "JP": "JP 10Y"}
+SOV_METRIC = {"IT": "IT-DE", "FR": "FR-DE", "UK": "UK 10Y", "US": "US 10Y", "JP": "JP 10Y",
+              "ES": "ES-DE", "PT": "PT-DE", "GR": "GR-DE"}
 
 SPREADS = {  # name: (long-yield leg, minus leg)
     "IT-DE": ("IT", "DE"), "FR-DE": ("FR", "DE"), "FR-IT": ("FR", "IT"),
     "UK-DE": ("UK", "DE"), "US-DE": ("US", "DE"), "UK-US": ("UK", "US"),
     "JP-US": ("JP", "US"),
+    "ES-DE": ("ES", "DE"), "PT-DE": ("PT", "DE"), "GR-DE": ("GR", "DE"),
 }
+# Official, current policy-rate series where the OECD 3M interbank proxy lags badly
+POLICY_OVERRIDE = {"UK": ("boe", "IUDBEDR"),   # BoE Bank Rate
+                   "US": ("ust", "3 Mo")}      # 3M T-bill (tracks fed funds)
+# Short tenor used for market-implied policy pricing (short yield minus policy rate)
+POLICY_PRICING_TENOR = {"US": "US 2Y", "JP": "JP 2Y", "UK": "UK 5Y", "EUR": "DE 2Y"}
+EURO = {"IT", "FR", "DE", "ES", "PT", "GR"}
 
 # ------------------------------------------------- bank balance-sheet assumptions
 # ILLUSTRATIVE calibration of the domestic banking system's sovereign exposure.

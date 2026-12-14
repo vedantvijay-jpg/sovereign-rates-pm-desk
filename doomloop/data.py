@@ -158,6 +158,13 @@ def mof(tenor: str) -> pd.Series:
     return _clean(pd.concat(parts), f"JGB{tenor}")
 
 
+def ust(tenor: str) -> pd.Series:
+    """Official US Treasury daily par yield curve (1990 ->), column e.g. '10 Yr'."""
+    df = pd.read_csv(io.StringIO(_get(C.UST_CURVE)))
+    df.index = pd.to_datetime(df["Date"], format="%m/%d/%Y")
+    return _clean(df[tenor], f"UST {tenor}")
+
+
 def yahoo(ticker: str) -> pd.Series:
     r = json.loads(_get(C.YAHOO.format(ticker)))["chart"]["result"][0]
     ts = pd.to_datetime(np.array(r["timestamp"]) + r["meta"].get("gmtoffset", 0), unit="s")
@@ -198,13 +205,14 @@ def hicp(c: str, key: str) -> pd.Series:
     """ECB HICP annual rate (ends Dec-2025) spliced with Eurostat ECOICOP-v2."""
     old = ecb(key)
     try:
-        return old.combine_first(eurostat_hicp(c)[lambda s: s.index > old.index[-1]]).rename(c)
+        geo = {"GR": "EL"}.get(c, c)  # Eurostat codes Greece as EL
+        return old.combine_first(eurostat_hicp(geo)[lambda s: s.index > old.index[-1]]).rename(c)
     except Exception as e:
         print(f"  ! Eurostat HICP {c}: {e}")
         return old
 
 
-SOURCES = {"yahoo": yahoo, "fred": fred, "ecb": ecb, "boe": boe, "buba": bundesbank, "mof": mof}
+SOURCES = {"ust": ust, "yahoo": yahoo, "fred": fred, "ecb": ecb, "boe": boe, "buba": bundesbank, "mof": mof}
 
 
 def fetch(src_key: tuple[str, str]) -> pd.Series:
@@ -282,7 +290,8 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
                                 "short": lambda: oecd(C.OECD.format(C.OECD_SHORT)),
                                 "debt": lambda: oecd_eo(C.EO_DEBT), "gdp": lambda: oecd_eo(C.EO_GDP),
                                 "cpi_eo": lambda: oecd_eo(C.EO_CPI),
-                                "hicp": lambda: {c: hicp(c, k) for c, k in C.ECB_HICP.items()}})
+                                "hicp": lambda: {c: hicp(c, k) for c, k in C.ECB_HICP.items()},
+                                "policy_override": lambda: {c: fetch(sk) for c, sk in C.POLICY_OVERRIDE.items()}})
 
     # ---------------------------------------------------------- daily panel
     today = pd.Timestamp.today().normalize()
@@ -290,8 +299,8 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
     D = pd.DataFrame(index=didx)
     for c in C.DAILY_YIELDS:
         D[f"{c} 10Y"] = on_grid(dy[c], didx, 3)
-    D["US 30Y"] = on_grid(dy["US30Y"], didx, 3)
-    D["JP 30Y"] = on_grid(dy["JP30Y"], didx, 3)
+    for k in C.EXTRA_DAILY:
+        D[k] = on_grid(dy[k], didx, 3)
     for c, s in ciss.items():
         D[f"CISS {c}"] = on_grid(s, didx, 3)
     for c, tks in C.BANKS.items():
@@ -315,7 +324,7 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
             M[k] = dm
         else:
             M.loc[M.index > M[k].last_valid_index(), k] = dm
-    for k in ("US 30Y", "JP 30Y"):
+    for k in C.EXTRA_DAILY:
         M[k] = monthly(D[k]).reindex(midx)
     for c in C.CISS:
         M[f"CISS {c}"] = monthly(D[f"CISS {c}"]).reindex(midx)
@@ -328,14 +337,17 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
     # macro: monthly series ffilled; annual EO series interpolated between mid-years.
     # Annual EO values for the current year are projections -> used only up to today.
     year_end = pd.Timestamp(f"{today.year}-12-31")
-    for c in C.COUNTRIES:
+    for c in C.MACRO_COUNTRIES:
         M[f"UNEMP {c}"] = on_grid(mac["unemp"][c], midx, 3)
         # short rate: OECD 3M interbank (publication lags a few months -> bridge 8m)
         M[f"POLICY {c}"] = on_grid(mac["short"][c], midx, 8)
+        ov = (mac["policy_override"] or {}).get(c)
+        if ov is not None:  # official series (BoE Bank Rate, 3M T-bill), monthly average
+            M[f"POLICY {c}"] = monthly(ov).reindex(midx).ffill(limit=2)
         cpi = (mac["hicp"] or {}).get(c)
         cm = on_grid(cpi if cpi is not None else mac["cpi"][c], midx, 3)
         eo = mac["cpi_eo"][c] if mac["cpi_eo"] else None
-        if eo is not None:  # extend a stale monthly CPI with the EO annual path
+        if eo is not None and cm.notna().any():  # extend a stale monthly CPI with the EO annual path
             ea = interp_on_grid(eo[:year_end], midx)
             cm[cm.index > cm.last_valid_index()] = ea
         M[f"CPI {c}"] = cm

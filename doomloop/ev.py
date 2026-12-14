@@ -1,23 +1,24 @@
 """Expected-value engine: indicator readings -> expected moves, odds, P&L and scenarios.
 
-For each instrument x and indicator I, at every month t (walk-forward, no look-ahead):
+Two models, both walk-forward (at month t only outcomes already known at t are used):
 
-    fwd[s]   = x[s+h] - x[s]                         (h = 3 months)
-    fit      fwd[s] = a + b * I[s]   on all s <= t-h  (outcomes already known at t)
-    EV_I[t]  = b * (I[t] - mean(I))                  signal-implied move over the next h months
+1. DIRECTION - pooled across all instruments. For each directional indicator k, every
+   instrument i contributes pairs (z_ik[s], fwd_i[s] / sigma_i[s]) where z is the
+   indicator's expanding z-score and fwd/sigma the vol-standardised 3-month move.
+   One slope b_k(t) per indicator is fitted on all pairs with s <= t-h, and
 
-The forecast is drift-free: the intercept (the average historical move) is dropped.
-Yields trended down for 30 years, so keeping it builds a "yields fall" bias into
-every forecast. In walk-forward tests that bias turned the median IC negative (-0.06);
-without it the median IC is ~0 and the genuinely useful pairs stand out.
+       EV_ik[t] = b_k(t) * (z_ik[t] - mean z) * sigma_i[t]        (drift-free, in bp)
 
-Out-of-sample quality is measured by the information coefficient (IC): the rank
-correlation between EV_I[t] made at t and the move that actually followed.
-Indicators are combined with weights proportional to their *past* positive IC (again
-walk-forward), so an indicator that has not worked for an instrument gets no say.
+   Pooling gives ~15x the observations of a single instrument, so the coefficients
+   are far more stable. Indicators are combined with weights = max(past pooled IC, 0).
 
-Everything is reported from the side that profits when x falls (tightener /
-receiver / flattener): a negative expected move in x is a positive EV for that side.
+2. RISK - doom loop and bond vol don't predict direction but do predict how BIG the
+   next move is. A pooled regression of |fwd| / sigma on [doom loop, bond vol] gives a
+   risk multiplier; sigma_adj = sigma * multiplier drives odds, scenario bands and size.
+
+Forecasts are drift-free: the average historical move (30 years of falling yields) is
+not a signal. Everything is reported from the side that profits when x falls
+(tightener / receiver / flattener).
 """
 from __future__ import annotations
 
@@ -27,235 +28,285 @@ from dataclasses import dataclass
 import numpy as np
 
 from .analytics import _quiet
-from .indicators import INDICATORS, INSTRUMENTS, LABELS, Instrument
+from .indicators import DIRECTIONAL, INDICATORS, INSTRUMENTS, LABELS, RISK, Instrument
 
 H = 3                       # horizon, months
-MIN_TRAIN = 60              # months of (indicator, outcome) pairs before a forecast is made
+MIN_PAIRS = 120             # pooled (instrument, month) pairs before a forecast is made
 NOTIONAL = 10e6             # P&L shown per 10m notional of the risk leg
 RISK_BUDGET = 250_000       # 1-sigma 3m loss budget per trade, for sizing
 Z90 = 1.2816
+SQRT_2_PI = math.sqrt(2 / math.pi)   # E|X| / sigma for a normal
 
 
-def _rank(a: np.ndarray) -> np.ndarray:
+# ============================================================ helpers
+def _rank(a):
     r = np.empty(len(a)); r[np.argsort(a, kind="stable")] = np.arange(len(a)); return r
 
 
 def spearman(a, b) -> float:
+    a, b = np.asarray(a, float), np.asarray(b, float)
     ok = ~(np.isnan(a) | np.isnan(b))
     if ok.sum() < 12:
         return np.nan
-    ra, rb = _rank(a[ok]), _rank(b[ok])
-    return float(np.corrcoef(ra, rb)[0, 1])
+    return float(np.corrcoef(_rank(a[ok]), _rank(b[ok]))[0, 1])
 
 
 def forward_change(x: np.ndarray, h: int = H) -> np.ndarray:
     f = np.full(len(x), np.nan); f[:-h] = x[h:] - x[:-h]; return f
 
 
-def walk_forward_ev(ind: np.ndarray, fwd: np.ndarray, h: int = H, min_train: int = MIN_TRAIN):
-    """Expanding-window OLS of fwd on ind, using only pairs whose outcome is known.
-    Returns per-month predictions plus the latest (a, b, n)."""
-    n = len(ind)
-    ok = ~(np.isnan(ind) | np.isnan(fwd))
-    z = np.where(ok, 1.0, 0.0)
-    xi, yi = np.where(ok, ind, 0.0), np.where(ok, fwd, 0.0)
-    cs = [np.cumsum(v) for v in (z, xi, yi, xi * yi, xi * xi)]
-    pred = np.full(n, np.nan)
-    last = (np.nan, np.nan, 0)
-    for t in range(n):
-        k = t - h                   # last pair whose outcome is observed at t
-        if k < 0 or np.isnan(ind[t]):
-            continue
-        N, Sx, Sy, Sxy, Sxx = (c[k] for c in cs)
-        if N < min_train:
-            continue
-        var = Sxx / N - (Sx / N) ** 2
-        if var <= 0:
-            continue
-        b = (Sxy / N - Sx / N * Sy / N) / var
-        a = Sy / N - b * Sx / N
-        pred[t] = b * (ind[t] - Sx / N)     # drift-free
-        last = (a, b, int(N))
-    return pred, last
-
-
-def rolling_ic_weights(preds: dict, fwd: np.ndarray, h: int = H, min_obs: int = 36):
-    """Walk-forward Pearson IC of each indicator's predictions (outcomes known by t)."""
-    n = len(fwd)
-    W = {}
-    for k, p in preds.items():
-        ok = ~(np.isnan(p) | np.isnan(fwd))
-        a, b = np.where(ok, p, 0), np.where(ok, fwd, 0)
-        cs = [np.cumsum(v) for v in (ok.astype(float), a, b, a * b, a * a, b * b)]
-        w = np.full(n, np.nan)
-        for t in range(h, n):
-            N, Sa, Sb, Sab, Saa, Sbb = (c[t - h] for c in cs)
-            if N < min_obs:
-                continue
-            cov = Sab / N - Sa * Sb / N ** 2
-            den = math.sqrt(max(Saa / N - (Sa / N) ** 2, 0) * max(Sbb / N - (Sb / N) ** 2, 0))
-            w[t] = cov / den if den > 0 else np.nan
-        W[k] = w
-    return W
+def expanding_z(v: np.ndarray, min_obs: int = 36) -> np.ndarray:
+    ok = ~np.isnan(v)
+    n = np.cumsum(ok); s = np.cumsum(np.where(ok, v, 0)); ss = np.cumsum(np.where(ok, v * v, 0))
+    with np.errstate(all="ignore"):
+        m = s / n; sd = np.sqrt(ss / n - m * m)
+        z = (v - m) / sd
+    z[(n < min_obs) | ~ok] = np.nan
+    return z
 
 
 def _phi(z: float) -> float:
     return 0.5 * (1 + math.erf(z / math.sqrt(2)))
 
 
+def _cum_pairs(xs: list, ys: list):
+    """Per-date sums over instruments of (n, Sx, Sy, Sxy, Sxx, Syy), then cumulated."""
+    n = len(xs[0]); S = np.zeros((6, n))
+    for x, y in zip(xs, ys):
+        ok = ~(np.isnan(x) | np.isnan(y))
+        a, b = np.where(ok, x, 0), np.where(ok, y, 0)
+        S += np.vstack([ok, a, b, a * b, a * a, b * b])
+    return np.cumsum(S, 1)
+
+
+# ============================================================ pooled models
 @dataclass
-class IndicatorRead:
-    key: str
-    label: str
-    value: float
-    percentile: float      # where today's reading sits in its own history (0-100)
-    ev_bp: float           # expected move in x over H months (negative = falls)
-    ic_oos: float          # walk-forward rank IC of this indicator's forecasts
-    ic_t: float            # IC t-stat with overlap correction: IC * sqrt(n / h)
-    hit_oos: float         # walk-forward % of forecasts with the right sign
-    weight: float          # weight in today's composite
-    bucket_mean: float     # avg move when the indicator was in today's quintile
-    bucket_p_fall: float   # % of those episodes where x fell
-    bucket_n: int
+class PooledModel:
+    names: list
+    sig: dict           # instrument -> base sigma over H (bp)
+    fwd: dict           # instrument -> realised H-month move (bp)
+    z: dict             # instrument -> {indicator: expanding z}
+    pred: dict          # instrument -> {indicator: EV bp}
+    weight: dict        # indicator -> walk-forward weight over t
+    slope: dict         # indicator -> b_k(t), in sigma-units per 1 z
+    comp: dict          # instrument -> composite EV bp
+    risk_mult: dict     # instrument -> calibrated sigma multiplier over t
+    regime_mult: dict   # instrument -> multiplier vs normal conditions (doom 0, bond vol at norm)
+    risk_beta: np.ndarray
+    risk_ic: float
+    league: list        # pooled IC table
+
+    @classmethod
+    def fit(cls, ind: dict, h: int = H) -> "PooledModel":
+        names = list(ind)
+        sig = {i: ind[i]["vol"] * math.sqrt(h) for i in names}
+        fwd = {i: forward_change(ind[i]["x"], h) for i in names}
+        with np.errstate(all="ignore"):
+            y = {i: fwd[i] / sig[i] for i in names}
+        z = {i: {k: expanding_z(ind[i][k]) for k in INDICATORS} for i in names}
+        n = len(next(iter(fwd.values())))
+        pred = {i: {} for i in names}; pnorm = {i: {} for i in names}; slope, weight = {}, {}
+
+        for k in DIRECTIONAL:
+            C = _cum_pairs([z[i][k] for i in names], [y[i] for i in names])
+            b = np.full(n, np.nan); mz = np.full(n, np.nan)
+            for t in range(h, n):
+                N, Sx, Sy, Sxy, Sxx, _ = C[:, t - h]
+                if N < MIN_PAIRS: continue
+                var = Sxx / N - (Sx / N) ** 2
+                if var <= 0: continue
+                b[t] = (Sxy / N - Sx / N * Sy / N) / var
+                mz[t] = Sx / N
+            slope[k] = b
+            for i in names:
+                pnorm[i][k] = b * (z[i][k] - mz)
+                pred[i][k] = pnorm[i][k] * sig[i]
+            # walk-forward pooled IC of the normalised forecasts -> composite weight
+            C2 = _cum_pairs([pnorm[i][k] for i in names], [y[i] for i in names])
+            w = np.full(n, np.nan)
+            for t in range(h, n):
+                N, Sa, Sb, Sab, Saa, Sbb = C2[:, t - h]
+                if N < MIN_PAIRS: continue
+                cov = Sab / N - Sa * Sb / N ** 2
+                den = math.sqrt(max(Saa / N - (Sa / N) ** 2, 0) * max(Sbb / N - (Sb / N) ** 2, 0))
+                w[t] = cov / den if den > 0 else np.nan
+            weight[k] = w
+
+        comp = {}
+        for i in names:
+            P = np.vstack([pnorm[i][k] for k in DIRECTIONAL])
+            W = np.vstack([np.clip(np.nan_to_num(weight[k]), 0, None) for k in DIRECTIONAL])
+            W = np.where(np.isnan(P), 0, W)
+            with np.errstate(all="ignore"):
+                cn = np.where(W.sum(0) > 0, np.nansum(np.nan_to_num(P) * W, 0) / W.sum(0), 0.0)
+            cn[np.isnan(P).all(0)] = np.nan
+            comp[i] = cn * sig[i]
+
+        # ---- risk model: |fwd|/sigma on [1, doom+, bond_vol], pooled, walk-forward
+        feats = {i: np.vstack([np.ones(n), np.clip(np.nan_to_num(ind[i]["doom_loop"], nan=0.0), 0, 3),
+                               ind[i]["bond_vol"]]) for i in names}
+        with np.errstate(all="ignore"):
+            r = {i: np.abs(fwd[i]) / sig[i] for i in names}
+        XtX = np.zeros((n, 3, 3)); Xty = np.zeros((n, 3))
+        for i in names:
+            F = feats[i]; ok = ~(np.isnan(F).any(0) | np.isnan(r[i]))
+            Fo = np.where(ok, F, 0)
+            XtX += np.einsum("in,jn->nij", Fo, Fo)
+            Xty += (Fo * np.where(ok, r[i], 0)).T
+        XtX, Xty = np.cumsum(XtX, 0), np.cumsum(Xty, 0)
+        risk_mult = {i: np.full(n, np.nan) for i in names}
+        beta_t = np.full((n, 3), np.nan)
+        for t in range(h, n):
+            A, v = XtX[t - h], Xty[t - h]
+            if A[0, 0] < MIN_PAIRS: continue
+            beta_t[t] = np.linalg.solve(A + 1e-9 * np.eye(3), v)
+        rp, rr, regime_mult = [], [], {}
+        for i in names:
+            pr = np.einsum("nj,jn->n", beta_t, feats[i])
+            # calibrated: E|move| = sigma_adj * sqrt(2/pi). The intercept alone already
+            # exceeds 1 because 3m moves are fatter than sqrt-of-time scaling implies.
+            risk_mult[i] = np.clip(pr / SQRT_2_PI, 0.5, 3.0)
+            with np.errstate(all="ignore"):
+                regime_mult[i] = np.clip(pr / beta_t[:, 0], 0.5, 3.0)
+            rp.append(pr); rr.append(r[i])
+        risk_ic = spearman(np.concatenate(rp), np.concatenate(rr))
+
+        league = []
+        for k in DIRECTIONAL:
+            P = np.concatenate([pnorm[i][k] for i in names]); Y = np.concatenate([y[i] for i in names])
+            ok = ~(np.isnan(P) | np.isnan(Y)); ic = spearman(P, Y)
+            league.append({"key": k, "label": LABELS[k], "pooled_ic": ic,
+                           "t": ic * math.sqrt(ok.sum() / h) if ok.sum() else np.nan, "n": int(ok.sum()),
+                           "slope_now": float(slope[k][-1]) if not np.isnan(slope[k][-1]) else np.nan,
+                           "weight_now": float(max(np.nan_to_num(weight[k][-1]), 0))})
+        tot = sum(l["weight_now"] for l in league) or 1.0
+        for l in league:
+            l["weight_now"] /= tot
+        return cls(names, sig, fwd, z, pred, weight, slope, comp, risk_mult, regime_mult, beta_t[-1],
+                   risk_ic, league)
 
 
-def analyse(name: str, data: dict, dates: np.ndarray, stress_rows: list | None = None,
-            h: int = H) -> dict:
+# ============================================================ per-instrument sheet
+def analyse(name: str, data: dict, pm: PooledModel, dates: np.ndarray,
+            stress_rows: list | None = None, h: int = H) -> dict:
     inst: Instrument = INSTRUMENTS[name]
-    x, vol = data["x"], data["vol"]
-    fwd = forward_change(x, h)
-    t = int(np.flatnonzero(~np.isnan(x))[-1])          # latest month with a reading
+    x, fwd = data["x"], pm.fwd[name]
+    t = int(np.flatnonzero(~np.isnan(x) & ~np.isnan(data["vol"]))[-1])
+    comp = pm.comp[name]
 
-    preds, coefs = {}, {}
-    for k in INDICATORS:
-        preds[k], coefs[k] = walk_forward_ev(data[k], fwd, h)
-    W = rolling_ic_weights(preds, fwd, h)
-
-    # walk-forward composite: weights = max(past IC, 0)
-    P = np.vstack([preds[k] for k in INDICATORS])
-    Wm = np.vstack([np.clip(np.nan_to_num(W[k]), 0, None) for k in INDICATORS])
-    Wm = np.where(np.isnan(P), 0, Wm)
-    with np.errstate(all="ignore"):
-        comp = np.where(Wm.sum(0) > 0, np.nansum(P * Wm, 0) / Wm.sum(0), 0.0)
-    comp[np.isnan(P).all(0)] = np.nan
-
+    wt_now = {k: (float(max(np.nan_to_num(pm.weight[k][t]), 0)) if not np.isnan(pm.pred[name][k][t]) else 0.0)
+              for k in DIRECTIONAL}
+    tot = sum(wt_now.values()) or 1.0
     reads = []
-    wt_now = {k: float(np.clip(np.nan_to_num(W[k][t]), 0, None)) if not np.isnan(preds[k][t]) else 0.0
-              for k in INDICATORS}
-    tot = sum(wt_now.values())
     for k in INDICATORS:
-        v = data[k]
+        v = data[k]; cur = v[t]
         hist = v[: t + 1][~np.isnan(v[: t + 1])]
-        cur = v[t]
-        pct = (float(((hist < cur).mean() + 0.5 * (hist == cur).mean()) * 100)  # mid-rank: ties count half
+        pct = (float(((hist < cur).mean() + 0.5 * (hist == cur).mean()) * 100)
                if len(hist) and not np.isnan(cur) else np.nan)
-        # descriptive bucket stats: past months in the same quintile with a known outcome
-        bm = bp = np.nan; bn = 0
+        # same-quintile history: avg move, P(fall), and avg |move| (the risk read)
+        bm = bp = ba = np.nan; bn = 0
         if len(hist) >= 40 and not np.isnan(cur):
-            qs = np.quantile(hist, [0.2, 0.4, 0.6, 0.8])
-            qi = np.searchsorted(qs, cur)
+            qs = np.quantile(hist, [0.2, 0.4, 0.6, 0.8]); qi = np.searchsorted(qs, cur)
             past = ~(np.isnan(v) | np.isnan(fwd)); past[t - h + 1:] = False
-            vb = np.searchsorted(qs, v[past])
-            sel = fwd[past][vb == qi]
-            bn = len(sel)
+            sel = fwd[past][np.searchsorted(qs, v[past]) == qi]; bn = len(sel)
             if bn:
-                bm, bp = float(sel.mean()), float((sel < 0).mean() * 100)
-        ok = ~(np.isnan(preds[k]) | np.isnan(fwd))
-        hit = float((np.sign(preds[k][ok]) == np.sign(fwd[ok])).mean() * 100) if ok.sum() > 12 else np.nan
-        ic = spearman(preds[k], fwd)
-        reads.append(IndicatorRead(k, LABELS[k], float(cur) if not np.isnan(cur) else np.nan, pct,
-                                   float(preds[k][t]), ic, ic * math.sqrt(ok.sum() / h) if ok.sum() else np.nan, hit,
-                                   wt_now[k] / tot if tot > 0 else 0.0, bm, bp, bn))
+                bm, bp, ba = float(sel.mean()), float((sel < 0).mean() * 100), float(np.abs(sel).mean())
+        if k in DIRECTIONAL:
+            p = pm.pred[name][k]; ok = ~(np.isnan(p) | np.isnan(fwd)); ic = spearman(p, fwd)
+            ev_k, wk = float(p[t]) if not np.isnan(p[t]) else np.nan, wt_now[k] / tot
+            hit = float((np.sign(p[ok]) == np.sign(fwd[ok])).mean() * 100) if ok.sum() > 12 else np.nan
+            ict = ic * math.sqrt(ok.sum() / h) if ok.sum() and not np.isnan(ic) else np.nan
+        else:  # risk indicator: IC vs the SIZE of the move
+            ok = ~(np.isnan(v) | np.isnan(fwd)); ic = spearman(v, np.abs(fwd))
+            ev_k, wk, hit = np.nan, np.nan, np.nan
+            ict = ic * math.sqrt(ok.sum() / h) if ok.sum() and not np.isnan(ic) else np.nan
+        reads.append({"key": k, "label": LABELS[k], "role": "direction" if k in DIRECTIONAL else "risk",
+                      "value": float(cur) if not np.isnan(cur) else np.nan, "percentile": pct, "ev_bp": ev_k,
+                      "ic_oos": ic, "ic_t": ict, "hit_oos": hit, "weight": wk,
+                      "bucket_mean": bm, "bucket_p_fall": bp, "bucket_abs": ba, "bucket_n": bn})
 
     ev = float(comp[t]) if not np.isnan(comp[t]) else 0.0
-    sig = float(vol[t] * math.sqrt(h))                     # 1-sigma move over the horizon
+    sig_base = float(pm.sig[name][t])
+    mult = float(pm.risk_mult[name][t]) if not np.isnan(pm.risk_mult[name][t]) else 1.0
+    sig = sig_base * mult
     carry_ann = float(data["carry"][t]) if not np.isnan(data["carry"][t]) else 0.0
     dv01 = NOTIONAL * inst.duration * 1e-4
-    carry_ccy = carry_ann / 1e4 * NOTIONAL * h / 12        # earned by the falls-side
-    carry_eq = carry_ccy / dv01                            # in bp of x
+    carry_eq = carry_ann / 1e4 * NOTIONAL * h / 12 / dv01
     ok = ~(np.isnan(comp) | np.isnan(fwd))
     comp_ic = spearman(comp, fwd)
-    comp_t = comp_ic * math.sqrt(ok.sum() / h) if ok.sum() else np.nan
+    comp_t = comp_ic * math.sqrt(ok.sum() / h) if ok.sum() and not np.isnan(comp_ic) else np.nan
     comp_hit = float((np.sign(comp[ok]) == np.sign(fwd[ok])).mean() * 100) if ok.sum() > 12 else np.nan
 
-    # P&L and odds from the falls-side perspective (flip sign for the other side)
-    ev_total_bp = -ev + carry_eq                           # bp of x, incl. carry
-    p_fall = _phi(-ev / sig) if sig > 0 else np.nan
-    edge = ev_total_bp / sig if sig > 0 else 0.0           # EV per unit of risk over H
-    side = inst.falls_side if edge > 0 else inst.rises_side
+    total = -ev + carry_eq
+    edge = total / sig if sig > 0 else 0.0
     full_dv01 = RISK_BUDGET / sig if sig > 0 else 0.0
-    model_dv01 = full_dv01 * min(abs(edge) / 0.5, 1.0)
 
-    # historical analogues: months whose indicator vector most resembles today's
+    # historical analogues on the full indicator profile
     with np.errstate(all="ignore"), _quiet():
-        Z = np.vstack([(data[k] - np.nanmean(data[k])) / np.nanstd(data[k]) for k in INDICATORS]).T
+        Z = np.vstack([pm.z[name][k] for k in INDICATORS]).T
         cur = Z[t]; use = ~np.isnan(cur)
         past = np.flatnonzero(~np.isnan(fwd)); past = past[past <= t - h]
         dist = np.array([np.sqrt(np.nanmean((Z[s, use] - cur[use]) ** 2)) for s in past])
     analogues = []
-    for i in np.argsort(dist):
-        s = past[i]
-        if np.isnan(dist[i]) or any(abs(s - a["i"]) < 6 for a in analogues):
-            continue
-        analogues.append({"i": int(s), "date": str(dates[s])[:7], "distance": float(dist[i]),
-                          "fwd_bp": float(fwd[s]), "level_bp": float(x[s])})
-        if len(analogues) == 8:
-            break
+    for j in np.argsort(dist):
+        s = past[j]
+        if np.isnan(dist[j]) or any(abs(s - a["i"]) < 6 for a in analogues): continue
+        analogues.append({"i": int(s), "date": str(dates[s])[:7], "fwd_bp": float(fwd[s]), "level_bp": float(x[s])})
+        if len(analogues) == 8: break
     an_mean = float(np.mean([a["fwd_bp"] for a in analogues])) if analogues else np.nan
 
-    scen = [
-        {"name": f"Bull ({inst.falls_side}) 10%", "d_bp": ev - Z90 * sig, "prob": 10},
-        {"name": "Base (model composite)", "d_bp": ev, "prob": 80},
-        {"name": f"Bear ({inst.falls_side}) 10%", "d_bp": ev + Z90 * sig, "prob": 10},
-        {"name": "Historical analogues (avg of 8)", "d_bp": an_mean, "prob": None},
-    ]
+    scen = [{"name": f"Bull ({inst.falls_side}) 10%", "d_bp": ev - Z90 * sig, "prob": 10, "months": h},
+            {"name": "Base (model composite)", "d_bp": ev, "prob": 80, "months": h},
+            {"name": f"Bear ({inst.falls_side}) 10%", "d_bp": ev + Z90 * sig, "prob": 10, "months": h},
+            {"name": "Historical analogues (avg of 8)", "d_bp": an_mean, "prob": None, "months": h}]
     for r in stress_rows or []:
         d = _stress_map(name, r, stress_rows)
         if d is not None:
             tag = "12m" if r["kind"] == "macro" else "episode replay"
-            scen.append({"name": f"Stress: {r['scenario']} ({tag})", "d_bp": d, "prob": None})
+            scen.append({"name": f"Stress: {r['scenario']} ({tag})", "d_bp": d, "prob": None, "months": 12})
+    seen, out = set(), []
     for s in scen:
-        months = 12 if s["name"].startswith("Stress") else h
-        s["pnl_falls_side"] = (-s["d_bp"] + carry_eq * months / h) * dv01
-    scen = _dedupe(scen)
+        if s["name"] in seen or s["d_bp"] is None or np.isnan(s["d_bp"]): continue
+        seen.add(s["name"]); s["pnl_falls_side"] = (-s["d_bp"] + carry_eq * s["months"] / h) * dv01; out.append(s)
 
     return {
         "name": name, "kind": inst.kind, "country": inst.country, "asof": str(dates[t])[:7],
         "level_bp": float(x[t]), "falls_side": inst.falls_side, "rises_side": inst.rises_side,
         "duration": inst.duration, "dv01_per_10m": dv01, "horizon_m": h,
-        "sigma_bp": sig, "carry_bp_yr": carry_ann, "carry_eq_bp": carry_eq,
-        "ev_bp": ev, "ev_total_bp": ev_total_bp, "ev_pnl": ev_total_bp * dv01,
-        "p_fall": p_fall * 100, "edge": edge, "model_side": side,
-        "full_risk_dv01": full_dv01, "model_dv01": model_dv01,
+        "sigma_base_bp": sig_base, "risk_mult": mult, "sigma_bp": sig,
+        "regime_mult": float(pm.regime_mult[name][t]) if not np.isnan(pm.regime_mult[name][t]) else 1.0,
+        "carry_bp_yr": carry_ann, "carry_eq_bp": carry_eq,
+        "policy_pricing_bp": float(data["policy_pricing"][t]) if not np.isnan(data["policy_pricing"][t]) else None,
+        "ev_bp": ev, "ev_total_bp": total, "ev_pnl": total * dv01,
+        "p_fall": _phi(-ev / sig) * 100 if sig > 0 else np.nan, "edge": edge,
+        "model_side": inst.falls_side if edge > 0 else inst.rises_side,
+        "full_risk_dv01": full_dv01, "model_dv01": full_dv01 * min(abs(edge) / 0.5, 1.0),
         "composite_ic": comp_ic, "composite_ic_t": comp_t, "composite_hit": comp_hit,
-        "indicators": [r.__dict__ for r in reads], "scenarios": scen, "analogues": analogues,
-        "history": {"dates": [str(d)[:7] for d in dates], "x": _l(x), "composite": _l(comp), "fwd": _l(fwd)},
+        "indicators": reads, "scenarios": out, "analogues": analogues,
+        "history": {"dates": [str(d)[:7] for d in dates], "x": _l(x), "composite": _l(comp), "fwd": _l(fwd),
+                    "sigma": _l(pm.sig[name] * np.nan_to_num(pm.risk_mult[name], nan=1.0))},
     }
 
 
 def _l(a): return [None if np.isnan(v) else round(float(v), 2) for v in a]
 
 
-def _dedupe(scen):
-    seen, out = set(), []
-    for s in scen:
-        if s["name"] not in seen and s["d_bp"] is not None and not np.isnan(s["d_bp"]):
-            seen.add(s["name"]); out.append(s)
-    return out
-
-
 def _stress_map(name: str, r: dict, rows: list) -> float | None:
-    """Map a country stress result (12m move in its sovereign metric) onto an instrument."""
+    """Map a country stress result (move in its sovereign metric) onto an instrument."""
     get = lambda c: next((q["d_sov"] for q in rows if q["scenario"] == r["scenario"] and q["country"] == c), None)
-    if r["country"] != INSTRUMENTS[name].country and name != "FR-IT":
-        return None
-    if name in ("IT-DE", "FR-DE", "UK 10Y", "US 10Y", "JP 10Y", "UK-DE", "US-DE"):
-        return r["d_sov"]           # Bund assumed unchanged for X-DE
-    if name == "FR-IT" and r["country"] == "FR":
+    if name == "FR-IT":
+        if r["country"] != "FR": return None
         fr, it = get("FR"), get("IT")
         return fr - it if fr is not None and it is not None else None
-    return None                     # curves: not mapped
+    if r["country"] != INSTRUMENTS[name].country: return None
+    if name in ("IT-DE", "FR-DE", "UK 10Y", "US 10Y", "JP 10Y", "UK-DE", "US-DE"):
+        return r["d_sov"]           # Bund assumed unchanged for X-DE
+    return None                     # curves / periphery: not mapped
 
 
-def analyse_all(ind: dict, dates: np.ndarray, stress_rows: list | None = None) -> dict:
-    return {n: analyse(n, d, dates, stress_rows) for n, d in ind.items()}
+def analyse_all(ind: dict, dates: np.ndarray, stress_rows: list | None = None):
+    pm = PooledModel.fit(ind)
+    res = {n: analyse(n, d, pm, dates, stress_rows) for n, d in ind.items()}
+    meta = {"league": pm.league, "risk_ic": pm.risk_ic,
+            "risk_beta": {"intercept": pm.risk_beta[0], "doom_loop": pm.risk_beta[1], "bond_vol": pm.risk_beta[2]}}
+    return res, meta

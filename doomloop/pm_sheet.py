@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from .ev import H, NOTIONAL, RISK_BUDGET, _phi
-from .indicators import INDICATORS, INSTRUMENTS, LABELS
+from .indicators import DIRECTIONAL, INDICATORS, INSTRUMENTS, LABELS, RISK
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -47,7 +47,7 @@ def blend(r: dict, view_bp: float | None, weight: float) -> dict:
     edge = total / sig if sig > 0 else 0.0
     full = RISK_BUDGET / sig if sig > 0 else 0.0
     size = full * min(abs(edge) / 0.5, 1.0)
-    return {"ev_bp": ev, "ev_total_bp": total, "ev_pnl": total * dv01,
+    return {"ev_bp": ev, "ev_total_bp": total, "ev_pnl": abs(total) * dv01,   # for the chosen side
             "p_fall": _phi(-ev / sig) * 100 if sig > 0 else np.nan, "edge": edge,
             "side": r["falls_side"] if edge > 0 else r["rises_side"], "dv01": size,
             "notional": size / (r["duration"] * 1e-4), "weight": w, "view_bp": view_bp}
@@ -82,67 +82,85 @@ def to_rows(res: dict) -> list[dict]:
     rows = []
     for n, r in res.items():
         for d in r["indicators"]:
-            rows.append({"instrument": n, "asof": r["asof"], "indicator": d["label"],
+            rows.append({"instrument": n, "asof": r["asof"], "indicator": d["label"], "role": d["role"],
                          "reading": d["value"], "percentile": d["percentile"], "ev_bp_3m": d["ev_bp"],
                          "ic_oos": d["ic_oos"], "ic_t": d["ic_t"], "hit_oos_pct": d["hit_oos"],
                          "weight": d["weight"], "bucket_mean_bp": d["bucket_mean"],
-                         "bucket_p_fall_pct": d["bucket_p_fall"], "bucket_n": d["bucket_n"],
-                         "reliability": reliability(d["ic_oos"], d["ic_t"])})
+                         "bucket_abs_move_bp": d["bucket_abs"], "bucket_p_fall_pct": d["bucket_p_fall"],
+                         "bucket_n": d["bucket_n"], "reliability": reliability(d["ic_oos"], d["ic_t"])})
     return rows
 
 
 def _clean(o):
     if isinstance(o, dict): return {k: _clean(v) for k, v in o.items()}
-    if isinstance(o, list): return [_clean(v) for v in o]
-    if isinstance(o, float) and (math.isnan(o) or math.isinf(o)): return None
+    if isinstance(o, (list, tuple)): return [_clean(v) for v in o]
     if isinstance(o, (np.floating, np.integer)): return _clean(o.item())
+    if isinstance(o, float) and (math.isnan(o) or math.isinf(o)): return None
     return o
 
 
-def to_json(res: dict, views: dict) -> str:
+def to_json(res: dict, views: dict, meta: dict) -> str:
     return json.dumps(_clean({"horizon_m": H, "notional": NOTIONAL, "risk_budget": RISK_BUDGET,
-                              "instruments": res, "views": views}))
+                              "instruments": res, "views": views, "meta": meta}))
+
+
+def _f(x, fmt):
+    return fmt.format(x) if x is not None and not (isinstance(x, float) and np.isnan(x)) else "–"
 
 
 # ============================================================ text report (CLI)
-def text_report(res: dict, views: dict, focus: str | None = None) -> str:
-    L = []
-    L.append(f"PM DECISION SHEET  ·  horizon {H}m  ·  P&L per {NOTIONAL / 1e6:.0f}m notional  ·  "
-             f"risk budget {RISK_BUDGET / 1e3:.0f}k (1σ, {H}m)")
-    L.append("Sign convention: EV is the expected move in the level (bp). Negative = falls, which is good "
-             "for the tightener/receiver/flattener.\n")
-    hdr = f"{'Instrument':11s} {'Level':>7s} {'EV':>6s} {'σ':>5s} {'Carry':>6s} {'P(fall)':>7s} " \
-          f"{'EV P&L':>8s} {'Edge':>5s}  {'Model call':10s} {'Comp IC':>8s}  {'Quality':11s} {'Your view':>9s} {'Blended':>8s}"
-    L.append(hdr); L.append("-" * len(hdr))
+def text_report(res: dict, views: dict, meta: dict, focus: str | None = None) -> str:
+    L = [f"PM DECISION SHEET  ·  horizon {H}m  ·  P&L per {NOTIONAL / 1e6:.0f}m notional  ·  "
+         f"risk budget {RISK_BUDGET / 1e3:.0f}k (1σ, {H}m)",
+         "EV = expected move in the level (bp); negative = falls = good for tightener/receiver/flattener.",
+         "σ is calibrated by the risk model (doom loop + bond vol); 'Regime ×' = vs normal conditions.\n",
+         "Pooled indicator league (direction; one coefficient across all instruments, walk-forward):"]
+    for l in meta["league"]:
+        L.append(f"  {l['label']:42s} IC {l['pooled_ic']:+.3f}  t {l['t']:+5.1f}  weight now {l['weight_now']:4.0%}  "
+                 f"{reliability(l['pooled_ic'], l['t'])}")
+    b = meta["risk_beta"]
+    L.append(f"Risk model: |3m move|/σ = {b['intercept']:.2f} + {b['doom_loop']:+.2f}·doom + {b['bond_vol']:+.2f}·bond-vol"
+             f"   (walk-forward IC vs realised |move| {meta['risk_ic']:+.2f})\n")
+    hdr = (f"{'Instrument':11s} {'Level':>7s} {'EV':>6s} {'σ':>5s} {'Regime':>7s} {'Carry':>6s} {'P(fall)':>7s} "
+           f"{'EV P&L':>8s} {'Edge':>5s}  {'Model call':10s} {'Comp IC':>8s}  {'Quality':11s} {'Your view':>9s} {'Blended':>8s}")
+    L += [hdr, "-" * len(hdr)]
     for n, r in res.items():
-        v = views.get(n, {})
-        b = blend(r, v.get("expected_bp"), v.get("weight", 0.5))
-        L.append(f"{n:11s} {r['level_bp']:7.1f} {r['ev_bp']:+6.1f} {r['sigma_bp']:5.1f} {r['carry_eq_bp']:+6.1f} "
-                 f"{r['p_fall']:6.0f}% {r['ev_pnl'] / 1e3:+7.0f}k {r['edge']:+5.2f}  {r['model_side']:10s} "
-                 f"{r['composite_ic']:+8.2f}  {reliability(r['composite_ic'], r['composite_ic_t']):11s} "
+        v = views.get(n, {}); bl = blend(r, v.get("expected_bp"), v.get("weight", 0.5))
+        L.append(f"{n:11s} {r['level_bp']:7.1f} {r['ev_bp']:+6.1f} {r['sigma_bp']:5.1f} {r['regime_mult']:6.2f}× "
+                 f"{r['carry_eq_bp']:+6.1f} {r['p_fall']:6.0f}% {r['ev_pnl'] / 1e3:+7.0f}k {r['edge']:+5.2f}  "
+                 f"{r['model_side']:10s} {_f(r['composite_ic'], '{:+8.2f}')}  "
+                 f"{reliability(r['composite_ic'], r['composite_ic_t']):11s} "
                  f"{(f'{v['expected_bp']:+.0f}bp' if 'expected_bp' in v else '–'):>9s} "
-                 f"{(f'{b['ev_bp']:+.1f}' if 'expected_bp' in v else '–'):>8s}")
+                 f"{(f'{bl['ev_bp']:+.1f}' if 'expected_bp' in v else '–'):>8s}")
     for n in ([focus] if focus else []):
         r = res[n]
+        pp = r["policy_pricing_bp"]
         L.append(f"\n=== {n}  ({r['kind']}, level {r['level_bp']:.1f} bp as of {r['asof']}) ===")
-        L.append(f"{'Indicator':30s} {'Reading':>9s} {'Pctl':>5s} {'EV bp':>7s} {'OOS IC':>7s} {'t':>5s} "
-                 f"{'Hit%':>5s} {'Wt':>5s}  {'Quintile avg':>12s} {'P(fall)':>7s} {'n':>4s}  Quality")
+        if pp is not None:
+            L.append(f"Market-implied policy: short yield is {pp:+.0f} bp vs the policy rate "
+                     f"({'hikes' if pp > 0 else 'cuts'} priced).")
+        L.append(f"σ(3m): base {r['sigma_base_bp']:.1f} bp -> calibrated {r['sigma_bp']:.1f} bp "
+                 f"(risk regime {r['regime_mult']:.2f}× normal)")
+        L.append(f"{'Indicator':42s} {'Role':9s} {'Reading':>9s} {'Pctl':>5s} {'EV bp':>7s} {'IC':>6s} {'t':>5s} "
+                 f"{'Hit%':>5s} {'Wt':>5s}  Same-quintile history")
         for d in r["indicators"]:
-            f = lambda x, fmt: (fmt.format(x) if x is not None and not np.isnan(x) else "–")
-            L.append(f"{d['label']:30s} {f(d['value'], '{:9.2f}')} {f(d['percentile'], '{:4.0f}%')} "
-                     f"{f(d['ev_bp'], '{:+7.1f}')} {f(d['ic_oos'], '{:+7.2f}')} {f(d['ic_t'], '{:+5.1f}')} "
-                     f"{f(d['hit_oos'], '{:4.0f}%')} {d['weight']:5.0%}  {f(d['bucket_mean'], '{:+12.1f}')} "
-                     f"{f(d['bucket_p_fall'], '{:6.0f}%')} {d['bucket_n']:4d}  {reliability(d['ic_oos'], d['ic_t'])}")
+            hist = (f"avg {d['bucket_mean']:+.1f}bp, falls {d['bucket_p_fall']:.0f}% (n={d['bucket_n']})"
+                    if d["role"] == "direction" and d["bucket_n"] else
+                    f"avg |move| {d['bucket_abs']:.1f}bp (n={d['bucket_n']})" if d["bucket_n"] else "–")
+            L.append(f"{d['label']:42s} {d['role']:9s} {_f(d['value'], '{:9.2f}')} {_f(d['percentile'], '{:4.0f}%')} "
+                     f"{_f(d['ev_bp'], '{:+7.1f}'):>7s} {_f(d['ic_oos'], '{:+6.2f}'):>6s} {_f(d['ic_t'], '{:+5.1f}'):>5s} "
+                     f"{_f(d['hit_oos'], '{:4.0f}%'):>5s} {_f(d['weight'], '{:5.0%}'):>5s}  {hist}")
+        L.append("  (risk rows: IC is vs the SIZE of the next 3m move, not its direction)")
         L.append(f"\nScenarios ({r['falls_side']} P&L per {NOTIONAL / 1e6:.0f}m, incl. carry):")
         for s in r["scenarios"]:
-            p = f"{s['prob']}%" if s["prob"] else "  "
-            L.append(f"  {s['name']:44s} {s['d_bp']:+7.1f} bp   {s['pnl_falls_side'] / 1e3:+8.0f}k   {p}")
+            L.append(f"  {s['name']:46s} {s['d_bp']:+7.1f} bp   {s['pnl_falls_side'] / 1e3:+8.0f}k   "
+                     f"{str(s['prob']) + '%' if s['prob'] else ''}")
         L.append("\nClosest historical analogues (indicator profile) and what followed over 3m:")
         L.append("  " + "  ".join(f"{a['date']} ({a['fwd_bp']:+.0f}bp)" for a in r["analogues"]))
-        b = blend(r, views.get(n, {}).get("expected_bp"), views.get(n, {}).get("weight", 0.5))
+        bl = blend(r, views.get(n, {}).get("expected_bp"), views.get(n, {}).get("weight", 0.5))
         L.append(f"\nSizing: full-risk DV01 {r['full_risk_dv01']:,.0f}/bp; model-scaled {r['model_dv01']:,.0f}/bp "
-                 f"({r['model_side']}). With your view: {b['side']} {b['dv01']:,.0f}/bp "
-                 f"(≈{b['notional'] / 1e6:.0f}m notional), EV {b['ev_pnl'] / 1e3:+.0f}k, P(fall) {b['p_fall']:.0f}%.")
+                 f"({r['model_side']}). With your view: {bl['side']} {bl['dv01']:,.0f}/bp "
+                 f"(≈{bl['notional'] / 1e6:.0f}m notional), EV {bl['ev_pnl'] / 1e3:+.0f}k, P(fall) {bl['p_fall']:.0f}%.")
     return "\n".join(L)
 
 
@@ -151,54 +169,75 @@ def ic_heatmap(res: dict):
     import plotly.graph_objects as go
     from . import config as C
     names = list(res)
-    Z = np.array([[d["ic_oos"] if d["ic_oos"] is not None else np.nan for d in res[n]["indicators"]] for n in names])
-    T = np.array([[d["ic_t"] if d["ic_t"] is not None else np.nan for d in res[n]["indicators"]] for n in names])
-    txt = [[("–" if np.isnan(z) else f"{z:+.2f}{'*' if abs(t) >= 2 else ''}") for z, t in zip(zr, tr)]
-           for zr, tr in zip(Z, T)]
-    comp = [res[n]["composite_ic"] for n in names]
+    cols = [k for k in INDICATORS]
+    idx = {d["key"]: d for n in names for d in res[n]["indicators"]}  # noqa (per-row lookup below)
+    Z, txt = [], []
+    for n in names:
+        row = {d["key"]: d for d in res[n]["indicators"]}
+        zr, tr = [], []
+        for k in cols:
+            ic, t = row[k]["ic_oos"], row[k]["ic_t"]
+            ic = np.nan if ic is None else ic
+            zr.append(ic); tr.append("–" if np.isnan(ic) else f"{ic:+.2f}{'*' if t is not None and abs(t) >= 2 else ''}")
+        c = res[n]["composite_ic"]; zr.append(np.nan if c is None else c)
+        tr.append("–" if c is None or np.isnan(c) else f"{c:+.2f}")
+        Z.append(zr); txt.append(tr)
+    xl = [LABELS[k] + (" ⓡ" if k in RISK else "") for k in cols] + ["<b>Composite</b>"]
     fig = go.Figure(go.Heatmap(
-        z=np.column_stack([Z, comp]), x=[LABELS[k] for k in INDICATORS] + ["<b>Composite</b>"], y=names,
-        zmid=0, zmin=-0.4, zmax=0.4, colorscale=[[0, "#dc3c3d"], [0.5, "#efefef"], [1, "#257de0"]],
-        text=[r + [f"{c:+.2f}" if c is not None else "–"] for r, c in zip(txt, comp)],
-        texttemplate="%{text}", xgap=2, ygap=2, colorbar=dict(title="OOS IC", thickness=10),
+        z=Z, x=xl, y=names, zmid=0, zmin=-0.4, zmax=0.4, text=txt, texttemplate="%{text}", xgap=2, ygap=2,
+        colorscale=[[0, "#dc3c3d"], [0.5, "#efefef"], [1, "#257de0"]], colorbar=dict(title="OOS IC", thickness=10),
         hovertemplate="%{y} · %{x}<br>walk-forward IC %{z:+.2f}<extra></extra>"))
-    fig.update_layout(template="plotly_white", height=430, margin=dict(l=90, r=20, t=10, b=90),
+    fig.update_layout(template="plotly_white", height=600, margin=dict(l=90, r=20, t=10, b=130),
                       font=dict(family='system-ui, -apple-system, "Segoe UI", sans-serif', size=12, color=C.INK))
     fig.update_yaxes(autorange="reversed")
     fig.update_xaxes(tickangle=-30)
     return fig
 
 
-def html_section(res: dict, views: dict, heat_html: str = "") -> str:
+def html_section(res: dict, views: dict, meta: dict, heat_html: str = "") -> str:
     rows = []
     for n, r in res.items():
         v = views.get(n, {}); b = blend(r, v.get("expected_bp"), v.get("weight", 0.5))
         rel = reliability(r["composite_ic"], r["composite_ic_t"])
         rows.append(
             f"<tr data-inst='{html.escape(n)}' class='pick'><td><b>{html.escape(n)}</b></td><td>{r['level_bp']:.1f}</td>"
-            f"<td>{r['ev_bp']:+.1f}</td><td>{r['sigma_bp']:.1f}</td><td>{r['carry_eq_bp']:+.1f}</td>"
+            f"<td>{r['ev_bp']:+.1f}</td><td>{r['sigma_bp']:.1f}</td><td>{r['regime_mult']:.2f}×</td><td>{r['carry_eq_bp']:+.1f}</td>"
             f"<td>{r['p_fall']:.0f}%</td><td>{r['ev_pnl'] / 1e3:+.0f}k</td><td>{r['edge']:+.2f}</td>"
-            f"<td>{r['model_side']}</td><td>{r['composite_ic']:+.2f} <span class='se'>(t {r['composite_ic_t']:+.1f})</span></td>"
+            f"<td>{r['model_side']}</td><td>{_f(r['composite_ic'], '{:+.2f}')} <span class='se'>(t {_f(r['composite_ic_t'], '{:+.1f}')})</span></td>"
             f"<td><span class='rel rel-{rel.split()[0].lower()}'>{rel}</span></td>"
             f"<td>{(f'{v['expected_bp']:+.0f} bp @ {b['weight']:.0%}' if 'expected_bp' in v else '–')}</td>"
             f"<td>{(f'<b>{b['side']}</b> {b['ev_pnl'] / 1e3:+.0f}k' if 'expected_bp' in v else '–')}</td></tr>")
     board = ("<table class='num'><thead><tr><th>Instrument</th><th>Level (bp)</th><th>Model EV 3m (bp)</th><th>σ 3m (bp)</th>"
-             "<th>Carry 3m (bp eq.)</th><th>P(level falls)</th><th>EV P&L / 10m</th><th>Edge (EV/σ)</th><th>Model call</th>"
-             "<th>Composite OOS IC</th><th>Signal quality</th><th>Your view</th><th>Blended call</th></tr></thead>"
+             "<th>Risk regime</th><th>Carry 3m (bp eq.)</th><th>P(level falls)</th><th>EV P&L / 10m</th><th>Edge (EV/σ)</th>"
+             "<th>Model call</th><th>Composite OOS IC</th><th>Signal quality</th><th>Your view</th><th>Blended call</th></tr></thead>"
              f"<tbody>{''.join(rows)}</tbody></table>")
-    data = to_json(res, views).replace("</", "<\\/")
-    return (SECTION.replace("{{BOARD}}", board).replace("{{DATA}}", data).replace("{{HEAT}}", heat_html)
+    lrows = "".join(
+        f"<tr><td>{html.escape(l['label'])}</td><td>{_f(l['pooled_ic'], '{:+.3f}')}</td><td>{_f(l['t'], '{:+.1f}')}</td>"
+        f"<td>{l['n']:,}</td><td>{l['weight_now']:.0%}</td>"
+        f"<td><span class='rel rel-{reliability(l['pooled_ic'], l['t']).split()[0].lower()}'>{reliability(l['pooled_ic'], l['t'])}</span></td></tr>"
+        for l in meta["league"])
+    b = meta["risk_beta"]
+    league = (f"<table class='num'><thead><tr><th>Directional indicator (pooled)</th><th>OOS IC</th><th>t</th><th>pairs</th>"
+              f"<th>Weight today</th><th>Quality</th></tr></thead><tbody>{lrows}</tbody></table>"
+              f"<p class='note'><b>Risk model</b> (doom loop and bond vol scale the expected size of moves): |3m move|/σ = "
+              f"{b['intercept']:.2f} {b['doom_loop']:+.2f}×doom {b['bond_vol']:+.2f}×bond-vol. Its walk-forward IC against the "
+              f"realised move size is {meta['risk_ic']:+.2f}. The intercept is above the normal-distribution 0.80 because 3-month moves are "
+              f"fatter than √time scaling implies, so σ is calibrated up even in calm regimes. "
+              f"The t-stats treat instruments as independent. Many are correlated (IT-DE, FR-DE, FR-IT), so they overstate significance somewhat.</p>")
+    data = to_json(res, views, meta).replace("</", "<\\/")
+    return (SECTION.replace("{{BOARD}}", board).replace("{{LEAGUE}}", league).replace("{{DATA}}", data)
+            .replace("{{HEAT}}", heat_html)
             .replace("{{OPTIONS}}", "".join(f"<option>{html.escape(n)}</option>" for n in res)))
 
 
 SECTION = r"""
 <section id="pm"><h2>PM decision sheet</h2>
-<p class="lede">Each indicator's reading is turned into an expected 3-month move in the instrument with a walk-forward regression, so no future data is used.
-The <b>OOS IC</b> (out-of-sample information coefficient) is the rank correlation between those forecasts and what actually happened. Its t-stat corrects for overlapping windows, and |t| ≥ 2 counts as significant.
-The composite weights indicators by their <i>past</i> positive IC only. EV P&L is for the side that profits when the level falls (tightener / receiver / flattener) and includes carry. The model is evidence for your call, not the call itself. Click a row to drill down.</p>
+<p class="lede"><b>Direction:</b> each directional indicator gets one coefficient, estimated on all 17 instruments together and walk-forward, so no future data is used.
+It turns today's reading into an expected 3-month move. The composite weights indicators by their <i>past</i> pooled IC. <b>Risk:</b> the doom loop and bond vol don't predict direction, but they do predict how big moves get.
+They scale σ, which drives the odds, the scenario bands and the size. The <b>OOS IC</b> is the rank correlation between forecasts made at the time and what actually happened, and |t| ≥ 2 counts as significant. EV P&L is for the side that profits when the level falls (tightener / receiver / flattener) and includes carry. The model is evidence for your call, not the call itself. Click a row to drill down.</p>
 <div class="card">{{BOARD}}</div>
-<div class="card">{{HEAT}}<p class="note">Walk-forward IC by instrument and indicator. * = |t| ≥ 2. Negative values mean the historical relationship has flipped out of sample, so the composite ignores that indicator for that instrument.
-Today's composite weights (the "Wt" column in the drill-down) use only the IC that was known at the time, so they can differ from the full-period IC shown here.</p></div>
+<div class="grid2"><div class="card">{{LEAGUE}}</div><div class="card">{{HEAT}}<p class="note">Walk-forward IC by instrument and indicator. * = |t| ≥ 2. Negative values mean the historical relationship has flipped out of sample, so the composite ignores that indicator for that instrument.
+ⓡ = risk indicator: its IC is measured against the size of the move, not its direction.</p></div></div>
 <div class="card">
   <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
     <label class="note">Instrument <select id="pm-inst">{{OPTIONS}}</select></label>
@@ -232,13 +271,16 @@ const rel = (ic,t) => ic===null?"n/a":(ic>0&&Math.abs(t)>=2?"Significant":(ic>=0
 function render(n){
   const r = R[n]; const v = V[n] || {};
   $("pm-inst").value = n;
-  $("pm-head").innerHTML = `<b>${n}</b> · level ${fmt(r.level_bp)} bp (${r.asof}) · σ<sub>3m</sub> ${fmt(r.sigma_bp)} bp · carry ${fmt(r.carry_bp_yr,0)} bp/yr · DV01 ${Math.round(r.dv01_per_10m).toLocaleString()} per 10m`;
+  const pp = r.policy_pricing_bp;
+  $("pm-head").innerHTML = `<b>${n}</b> · level ${fmt(r.level_bp)} bp (${r.asof}) · σ<sub>3m</sub> ${fmt(r.sigma_bp)} bp (risk regime ${fmt(r.regime_mult,2)}×) · carry ${fmt(r.carry_bp_yr,0)} bp/yr`
+    + (pp===null ? "" : ` · market prices <b>${fmt(pp,0,true)} bp</b> of ${pp>0?"hikes":"cuts"} vs policy`);
   let h = "<table class='num'><thead><tr><th>Indicator</th><th>Reading</th><th>Pctl</th><th>EV (bp)</th><th>OOS IC</th><th>Hit</th><th>Wt</th><th>Same-quintile history</th><th>Quality</th></tr></thead><tbody>";
   for (const d of r.indicators){
-    const q = rel(d.ic_oos, d.ic_t);
-    h += `<tr><td>${d.label}</td><td>${fmt(d.value,2)}</td><td>${fmt(d.percentile,0)}%</td><td>${fmt(d.ev_bp,1,true)}</td>
-      <td>${fmt(d.ic_oos,2,true)}${d.ic_t!==null&&Math.abs(d.ic_t)>=2?"*":""}</td><td>${fmt(d.hit_oos,0)}%</td><td>${Math.round(100*d.weight)}%</td>
-      <td>${d.bucket_n?`${fmt(d.bucket_mean,1,true)} bp avg, falls ${fmt(d.bucket_p_fall,0)}% (n=${d.bucket_n})`:"–"}</td>
+    const q = rel(d.ic_oos, d.ic_t), risk = d.role === "risk";
+    if (risk && !h.includes("risk-sep")) h += `<tr class="risk-sep"><td colspan="9" class="note"><b>Risk indicators</b>: these scale σ. IC is vs the <i>size</i> of the next 3m move.</td></tr>`;
+    h += `<tr><td>${d.label}</td><td>${fmt(d.value,2)}</td><td>${fmt(d.percentile,0)}%</td><td>${risk?"σ":fmt(d.ev_bp,1,true)}</td>
+      <td>${fmt(d.ic_oos,2,true)}${d.ic_t!==null&&Math.abs(d.ic_t)>=2?"*":""}</td><td>${risk?"":fmt(d.hit_oos,0)+"%"}</td><td>${risk?"":Math.round(100*(d.weight||0))+"%"}</td>
+      <td>${!d.bucket_n?"–":risk?`avg |move| ${fmt(d.bucket_abs,1)} bp (n=${d.bucket_n})`:`${fmt(d.bucket_mean,1,true)} bp avg, falls ${fmt(d.bucket_p_fall,0)}% (n=${d.bucket_n})`}</td>
       <td><span class="rel rel-${q.split(" ")[0].toLowerCase()}">${q}</span></td></tr>`;
   }
   h += `<tr style="font-weight:600"><td>Composite</td><td></td><td></td><td>${fmt(r.ev_bp,1,true)}</td><td>${fmt(r.composite_ic,2,true)}</td><td>${fmt(r.composite_hit,0)}%</td><td>100%</td><td></td><td>${rel(r.composite_ic,r.composite_ic_t)}</td></tr></tbody></table>`;

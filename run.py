@@ -152,10 +152,10 @@ def main():
 
     print("6/6 PM decision sheet + dashboard")
     ind = I.build_all(M, mon)
-    res = E.analyse_all(ind, M.dates, stress)
+    res, meta = E.analyse_all(ind, M.dates, stress)
     views = PM.load_views()
     PM.record_calls(res, views)
-    print(PM.text_report(res, views))
+    print(PM.text_report(res, views, meta))
     comm = commentary(M, D, S, mon, stress)
     figs = dict(daily=V.fig_daily_yields(D), monthly=V.fig_monthly_yields(M), curves=V.fig_curves(D),
                 spreads=V.fig_spreads(M, S), heat=V.fig_doom_heatmap(M, mon), doomc=V.fig_doom_country(M, mon),
@@ -164,8 +164,8 @@ def main():
     out = ROOT / "output"; out.mkdir(exist_ok=True)
     heat = PM.ic_heatmap(res).to_html(full_html=False, include_plotlyjs=False, config={"displaylogo": False})
     ctx = dict(M=M, D=D, S=S, mon=mon, trans=trans, sm=sm, stress=stress, bt=bt, figs=figs, commentary=comm,
-               pm_html=PM.html_section(res, views, heat))
-    (out / "pm_sheet.json").write_text(PM.to_json(res, views))
+               pm_html=PM.html_section(res, views, meta, heat))
+    (out / "pm_sheet.json").write_text(PM.to_json(res, views, meta))
     rows = PM.to_rows(res)
     with open(out / "pm_sheet.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)

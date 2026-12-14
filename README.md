@@ -22,13 +22,21 @@ python run.py --no-feedback   # stress tests without doom-loop amplification
 
 ## PM decision sheet
 
-For each of 10 instruments (IT-DE, FR-DE, FR-IT, UK-DE and US-DE spreads; UK, US and JP 10Y outright; UST and JGB 10s30s), the model reads 10 indicators: doom loop, bank stress, bond-vol regime, value, trend, carry, macro fair value, policy momentum, VIX and MOVE. It turns each reading into an **expected 3-month move** using a walk-forward, drift-free regression, then reports:
+**Instruments (17):** the IT, FR, ES, PT and GR spreads to Bunds, FR-IT, UK-DE and US-DE; UK, US and JP 10Y; the UST 2s10s, Bund 2s10s, Gilt 5s10s and JGB 2s10s curves; and the UST and JGB 10s30s curves.
 
-* out-of-sample IC, its t-stat and hit rate (does this indicator actually work for this instrument?)
-* how the instrument moved historically when the indicator was in today's quintile
-* an IC-weighted composite EV, P(level falls), EV P&L incl. carry, edge (EV/σ) and a suggested DV01
-* bull/base/bear, historical-analogue and stress scenarios with P&L
-* **your call blended with the model** (from `views.toml`, the CLI, or live in the dashboard)
+**Directional indicators:** value, trend, carry, macro fair value, policy momentum, market-implied policy pricing (short yield − policy rate), bank stress, VIX and MOVE.
+* Each indicator gets **one coefficient, estimated on all instruments together** and walk-forward, so no future data is used. This pooling gives about 15× the data of any single instrument.
+* The composite weights indicators by their past pooled IC.
+* Pooled, **trend** (IC ≈ 0.10, t ≈ 4.4) and **value** (IC ≈ 0.06, t ≈ 2.3) are significant.
+
+**Risk indicators:** doom loop and bond vol.
+* They predict the *size* of the next 3-month move, not its direction. The walk-forward IC against realised move size is about 0.19, and up to 0.5–0.6 for the doom loop on euro spreads.
+* They scale σ, which drives the odds, the bull/bear bands and the suggested size.
+* The 'risk regime' multiplier shows today's σ relative to normal conditions.
+
+For each instrument the sheet reports the expected 3-month move, P(level falls), EV P&L including carry, edge (EV/σ), a suggested DV01, per-instrument diagnostics, scenarios (bull/base/bear, historical analogues, stress tests), and **your call blended with the model**.
+
+Data notes: US yields come from the official Treasury curve. Policy rates are BoE Bank Rate (UK), the 3M T-bill (US) and the OECD 3M rate (euro area, Japan). The UK's policy-pricing tenor is 5Y, because no free BoE 2Y series was found. Euro-area spreads before 1999 are excluded.
 
 ```bash
 cp views.example.toml views.toml           # your standing views
@@ -38,7 +46,7 @@ python pm.py IT-DE --view -15 --weight 0.7 # drill-down with your call blended i
 
 Each run logs model-vs-your-call snapshots to `ledger/pm_calls.jsonl`, so your calls can later be scored against the model. Exports: `output/pm_sheet.json` and `output/pm_sheet.csv`.
 
-**Read the signal quality column.** Most single indicators have an out-of-sample IC near zero for 3-month yield moves, so treat the EVs as evidence for your call, not as the call.
+**Read the signal quality column.** Even the best directional signals are modest (IC about 0.1), so treat the EVs as evidence for your call, not as the call. The t-stats treat instruments as independent, so correlated spreads overstate them somewhat.
 
 ## Project layout
 
