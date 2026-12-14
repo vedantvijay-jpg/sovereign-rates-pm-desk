@@ -25,6 +25,9 @@ from doomloop import analytics as A
 from doomloop import backtest as B
 from doomloop import config as C
 from doomloop import dashboard as V
+from doomloop import ev as E
+from doomloop import indicators as I
+from doomloop import pm_sheet as PM
 from doomloop import transmission as T
 from doomloop.data import load
 
@@ -147,14 +150,25 @@ def main():
         print(f"   {r.name:16s} {mk['position']:9s} spread {mk['spread_bp']:7.1f}bp z {mk['z']:+.2f} "
               f"Sharpe {r.metrics['Sharpe']:+.2f}  new trades booked: {len(upd['new_trades'])}")
 
-    print("6/6 dashboard")
+    print("6/6 PM decision sheet + dashboard")
+    ind = I.build_all(M, mon)
+    res = E.analyse_all(ind, M.dates, stress)
+    views = PM.load_views()
+    PM.record_calls(res, views)
+    print(PM.text_report(res, views))
     comm = commentary(M, D, S, mon, stress)
     figs = dict(daily=V.fig_daily_yields(D), monthly=V.fig_monthly_yields(M), curves=V.fig_curves(D),
                 spreads=V.fig_spreads(M, S), heat=V.fig_doom_heatmap(M, mon), doomc=V.fig_doom_country(M, mon),
                 irf=V.fig_irf(trans), cet1=V.fig_cet1(), stress=V.fig_stress(stress),
                 bt=V.fig_backtests(bt), sweep=V.fig_sweep(sweep, lbs, zs, "IT-DE"))
-    ctx = dict(M=M, D=D, S=S, mon=mon, trans=trans, sm=sm, stress=stress, bt=bt, figs=figs, commentary=comm)
     out = ROOT / "output"; out.mkdir(exist_ok=True)
+    heat = PM.ic_heatmap(res).to_html(full_html=False, include_plotlyjs=False, config={"displaylogo": False})
+    ctx = dict(M=M, D=D, S=S, mon=mon, trans=trans, sm=sm, stress=stress, bt=bt, figs=figs, commentary=comm,
+               pm_html=PM.html_section(res, views, heat))
+    (out / "pm_sheet.json").write_text(PM.to_json(res, views))
+    rows = PM.to_rows(res)
+    with open(out / "pm_sheet.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
     (out / "dashboard.html").write_text(V.build_html(ctx))
     V.static_png(ctx, out / "summary.png")
     with open(out / "stress_tests.csv", "w", newline="") as f:
@@ -164,7 +178,8 @@ def main():
     import re
     for b in comm:
         print("  •", re.sub("<[^>]+>", "", b))
-    print(f"\nwrote {out / 'dashboard.html'}, {out / 'summary.png'}, {out / 'stress_tests.csv'}")
+    print(f"\nwrote {out / 'dashboard.html'}, {out / 'summary.png'}, {out / 'stress_tests.csv'}, "
+          f"{out / 'pm_sheet.json'}, {out / 'pm_sheet.csv'}")
 
 
 if __name__ == "__main__":

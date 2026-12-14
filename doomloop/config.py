@@ -48,6 +48,9 @@ EXTRA_DAILY = {"US30Y": ("yahoo", "^TYX"), "JP30Y": ("mof", "30Y")}
 CISS = {c: f"CISS/D.{k}.Z0Z.4F.EC.SS_CIN.IDX"
         for c, k in {"IT": "IT", "FR": "FR", "UK": "GB", "US": "US"}.items()}
 
+# Global risk gauges (Yahoo): equity implied vol and ICE BofA MOVE (Treasury implied vol)
+GLOBAL_RISK = {"VIX": "^VIX", "MOVE": "^MOVE"}
+
 # Listed bank baskets (equal-weighted) used for the bank-stress index
 BANKS = {
     "IT": ["ISP.MI", "UCG.MI", "BAMI.MI"],

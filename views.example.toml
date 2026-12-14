@@ -1,0 +1,16 @@
+# Copy to views.toml and edit. One table per instrument you have a view on.
+# expected_bp: your expected move in the level over the next 3 months, in bp
+#              (negative = falls = good for tightener / receiver / flattener)
+# weight:      how much of the final EV is your view vs the model composite (0-1)
+# Names with spaces must be quoted, e.g. ["UK 10Y"] or ["UST 10s30s"].
+# note:        your thesis, recorded with each run in ledger/pm_calls.jsonl
+
+[FR-IT]
+expected_bp = 10
+weight = 0.6
+note = "French political/fiscal premium keeps building into the budget fight"
+
+["JP 10Y"]   # quote names that contain spaces
+expected_bp = 15
+weight = 0.5
+note = "BoJ normalisation + JGB supply; receivers fight the trend"

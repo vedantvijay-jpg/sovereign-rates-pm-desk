@@ -275,7 +275,7 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
     dy = _pmap(fetch, {**C.DAILY_YIELDS, **C.EXTRA_DAILY})
     log("• stress indicators (ECB CISS, bank equities)")
     ciss = _pmap(ecb, C.CISS)
-    tickers = sorted({t for v in C.BANKS.values() for t in v})
+    tickers = sorted({t for v in C.BANKS.values() for t in v} | set(C.GLOBAL_RISK.values()))
     px = _pmap(yahoo, {t: t for t in tickers})
     log("• macro")
     mac = _pmap(lambda f: f(), {"cpi": oecd_cpi, "unemp": lambda: oecd(C.OECD.format(C.OECD_UNEMP)),
@@ -296,6 +296,8 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
         D[f"CISS {c}"] = on_grid(s, didx, 3)
     for c, tks in C.BANKS.items():
         D[f"BANKS {c}"] = basket_index([px[t] for t in tks], didx)
+    for k, t in C.GLOBAL_RISK.items():
+        D[k] = on_grid(px[t], didx, 3)
     last = max(D[f"{c} 10Y"].last_valid_index() for c in C.DAILY_YIELDS)
     D = D.loc[:last]
 
@@ -317,6 +319,8 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
         M[k] = monthly(D[k]).reindex(midx)
     for c in C.CISS:
         M[f"CISS {c}"] = monthly(D[f"CISS {c}"]).reindex(midx)
+    for k in C.GLOBAL_RISK:
+        M[k] = monthly(D[k]).reindex(midx)
     for c in C.BANKS:
         M[f"BANKS {c}"] = monthly(D[f"BANKS {c}"], "last").reindex(midx)
         M[f"BANKVOL {c}"] = realised_vol_monthly(D[f"BANKS {c}"]).reindex(midx)

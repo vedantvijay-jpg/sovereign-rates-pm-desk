@@ -380,21 +380,28 @@ section{{margin-top:28px}} h2{{font-size:17px;margin:0 0 4px}} .lede{{color:var(
 .tv{{font-size:26px;font-weight:600;margin:4px 0 2px}} .ts{{font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}}
 .badge{{white-space:nowrap;display:inline-block;margin-top:6px;font-size:12px;border:1px solid rgba(11,11,11,.12);border-radius:999px;padding:1px 8px;color:var(--ink)}}
 ul.comm{{margin:0;padding-left:18px}} ul.comm li{{margin:4px 0;font-size:14px}}
-table{{border-collapse:collapse;width:100%;font-size:12.5px}} th{{text-align:left;color:var(--ink2);font-weight:500;border-bottom:1px solid #c2c2c2;padding:6px 8px;position:sticky;top:0;background:#fff}}
+table{{border-collapse:collapse;width:100%;font-size:12.5px}} th{{text-align:left;color:var(--ink2);font-weight:500;border-bottom:1px solid #c2c2c2;padding:6px 8px;background:#fff}} .scroll th{{position:sticky;top:0}}
 td{{border-bottom:1px solid var(--grid);padding:5px 8px}} table.num td{{font-variant-numeric:tabular-nums}}
 .scroll{{display:block;max-height:420px;overflow:auto}} .se{{color:var(--ink2);font-size:11px}}
-.note{{font-size:12px;color:var(--ink2)}} code{{background:#f1f1f1;padding:1px 4px;border-radius:4px}}
+.note{{font-size:12px;color:var(--ink2)}}
+.h3{{display:block;font-size:13px;margin:10px 0 4px}} tr.pick{{cursor:pointer}} tr.pick:hover td{{background:#f4f8fe}}
+.rel{{white-space:nowrap;font-size:11.5px;border-radius:999px;padding:1px 8px;border:1px solid rgba(11,11,11,.12)}}
+.rel-significant{{background:#e3f0fd}} .rel-weak{{background:#f6f6f6}} .rel-no{{color:var(--ink2)}}
+.blend{{display:grid;gap:8px;margin:4px 0 8px;font-size:13px}} .blend input[type=number]{{width:90px;margin-left:6px}}
+.blend input[type=range]{{width:220px;vertical-align:middle}} select{{font:inherit;padding:3px 6px}} code{{background:#f1f1f1;padding:1px 4px;border-radius:4px}}
 </style></head><body>
 <header><h1>Sovereign–Bank Doom-Loop Monitor</h1>
 <div class="sub">Italy · France · United Kingdom · United States · Japan, benchmarked to the German Bund · data as of {asof} ·
 sources: ECB, Eurostat, Bundesbank, Bank of England, Japan MoF, OECD, Yahoo Finance</div></header>
-<nav><a href="#today">Today</a><a href="#yields">Yields</a><a href="#spreads">Spreads</a><a href="#doom">Doom-loop monitor</a>
+<nav><a href="#today">Today</a><a href="#pm">PM sheet</a><a href="#yields">Yields</a><a href="#spreads">Spreads</a><a href="#doom">Doom-loop monitor</a>
 <a href="#transmission">Shock transmission</a><a href="#stress">Stress tests</a><a href="#trading">Paper trading</a><a href="#method">Method</a></nav>
 <main>
 <section id="today"><h2>Bond market trends today</h2>
 <p class="lede">Generated from the latest data on each run. Badges show the doom-loop regime (sovereign and bank stress both elevated and moving together).</p>
 <div class="tiles">{''.join(tiles)}</div>
 <div class="card" style="margin-top:14px"><ul class="comm">{bullets}</ul></div></section>
+
+{ctx.get('pm_html', '')}
 
 <section id="yields"><h2>Yields</h2>
 <div class="grid2"><div class="card">{figs['daily']}</div><div class="card">{figs['monthly']}</div></div>

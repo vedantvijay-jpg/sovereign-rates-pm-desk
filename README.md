@@ -20,6 +20,26 @@ python run.py --refresh       # force re-download
 python run.py --no-feedback   # stress tests without doom-loop amplification
 ```
 
+## PM decision sheet
+
+For each of 10 instruments (IT-DE, FR-DE, FR-IT, UK-DE and US-DE spreads; UK, US and JP 10Y outright; UST and JGB 10s30s), the model reads 10 indicators: doom loop, bank stress, bond-vol regime, value, trend, carry, macro fair value, policy momentum, VIX and MOVE. It turns each reading into an **expected 3-month move** using a walk-forward, drift-free regression, then reports:
+
+* out-of-sample IC, its t-stat and hit rate (does this indicator actually work for this instrument?)
+* how the instrument moved historically when the indicator was in today's quintile
+* an IC-weighted composite EV, P(level falls), EV P&L incl. carry, edge (EV/σ) and a suggested DV01
+* bull/base/bear, historical-analogue and stress scenarios with P&L
+* **your call blended with the model** (from `views.toml`, the CLI, or live in the dashboard)
+
+```bash
+cp views.example.toml views.toml           # your standing views
+python pm.py                               # scoreboard
+python pm.py IT-DE --view -15 --weight 0.7 # drill-down with your call blended in
+```
+
+Each run logs model-vs-your-call snapshots to `ledger/pm_calls.jsonl`, so your calls can later be scored against the model. Exports: `output/pm_sheet.json` and `output/pm_sheet.csv`.
+
+**Read the signal quality column.** Most single indicators have an out-of-sample IC near zero for 3-month yield moves, so treat the EVs as evidence for your call, not as the call.
+
 ## Project layout
 
 | File | What it does |
@@ -30,6 +50,10 @@ python run.py --no-feedback   # stress tests without doom-loop amplification
 | `doomloop/transmission.py` | VAR(1) and impulse responses, macro stress regression, CET1 transmission, scenarios |
 | `doomloop/backtest.py` | Signal engine, P&L with carry and costs, metrics, parameter sweep, persistent `PaperBook` ledger |
 | `doomloop/dashboard.py` | Plotly HTML dashboard and matplotlib summary PNG |
+| `doomloop/indicators.py` | Instruments and the 10-indicator set |
+| `doomloop/ev.py` | Walk-forward EV engine, IC, composite, scenarios, analogues, sizing |
+| `doomloop/pm_sheet.py` | Views and blending, call log, text report, dashboard section |
+| `pm.py` | PM decision sheet CLI |
 | `run.py` | Orchestrates the run and generates the "trends today" commentary |
 
 ## Data sources (all free, no API keys)
