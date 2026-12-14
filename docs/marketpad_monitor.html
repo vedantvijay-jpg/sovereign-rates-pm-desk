@@ -1,0 +1,49 @@
+<!--
+  Marketpad MONITOR widget: paste into the MONITOR section of marketpadvv.com.
+  Set BASE to your GitHub Pages URL (e.g. https://YOUR-USERNAME.github.io/sovereign-doom-loop).
+  It reads pm_sheet.json, which the GitHub job republishes every weekday. Styling inherits your site's fonts and colours.
+-->
+<div id="mp-monitor" class="mp-monitor">Loading model readings&hellip;</div>
+<style>
+  .mp-monitor { font-size: 0.95em; line-height: 1.45; }
+  .mp-monitor table { border-collapse: collapse; width: 100%; margin: 0.4em 0 1em; }
+  .mp-monitor th { text-align: left; font-weight: 600; border-bottom: 1px solid currentColor; padding: 0.3em 0.5em; opacity: 0.8; }
+  .mp-monitor td { padding: 0.3em 0.5em; border-bottom: 1px solid rgba(127,127,127,0.25); font-variant-numeric: tabular-nums; }
+  .mp-monitor .tag { font-size: 0.8em; padding: 0.05em 0.5em; border-radius: 999px; border: 1px solid rgba(127,127,127,0.4); white-space: nowrap; }
+  .mp-monitor .doom { border-color: #dc3c3d; color: #dc3c3d; } .mp-monitor .alert { border-color: #f18a59; }
+  .mp-monitor .high { background: #1b64be; color: #fff; border-color: #1b64be; }
+  .mp-monitor .small { font-size: 0.82em; opacity: 0.75; }
+  .mp-monitor .warn { border: 1px solid #f18a59; padding: 0.5em 0.8em; border-radius: 6px; margin-bottom: 0.8em; }
+</style>
+<script>
+(async () => {
+  const BASE = "https://YOUR-USERNAME.github.io/sovereign-doom-loop";
+  const el = document.getElementById("mp-monitor");
+  try {
+    const d = await (await fetch(BASE + "/pm_sheet.json", { cache: "no-store" })).json();
+    const m = d.meta, I = Object.values(d.instruments);
+    const f = (x, k = 1, s = true) => x === null || x === undefined ? "&ndash;" : (s && x > 0 ? "+" : "") + x.toFixed(k);
+    const cls = r => ({ "Doom loop": "doom", "Alert": "alert" })[r] || "";
+    const late = (m.freshness && m.freshness.late) || [];
+    const doom = Object.values(m.doom || {}).sort((a, b) => (b.score || 0) - (a.score || 0));
+    const top = I.filter(r => r.conviction.tier !== "Noise").slice(0, 6);
+    el.innerHTML = `
+      ${late.length ? `<div class="warn">&#9888; ${late.length} data source(s) are late; some readings may be stale.</div>` : ""}
+      <p><b>Doom-loop regime</b> <span class="small">(sovereign and bank stress both elevated and moving together)</span></p>
+      <table><tr><th>Country</th><th>Regime</th><th>Score</th><th>Bank stress (z)</th><th>As of</th></tr>
+        ${doom.map(c => `<tr><td>${c.name}</td><td><span class="tag ${cls(c.regime)}">${c.regime}</span></td>
+          <td>${f(c.score, 2, false)}</td><td>${f(c.bank_stress, 2)}</td><td>${c.asof || "&ndash;"}</td></tr>`).join("")}</table>
+      <p><b>Model calls above Noise</b> <span class="small">(conviction = signal strength vs every past model signal; High historically hit ~65% in 2019&ndash;26)</span></p>
+      <table><tr><th>Instrument</th><th>Model call</th><th>Conviction</th><th>Level (bp)</th><th>Edge</th><th>FV gap</th><th>As of</th></tr>
+        ${top.map(r => `<tr><td>${r.name}</td><td>${r.model_side}</td>
+          <td><span class="tag ${r.conviction.tier === "High" ? "high" : ""}">${r.conviction.tier}</span></td>
+          <td>${f(r.level_bp, 1, false)}</td><td>${f(r.edge, 2)}&sigma;</td>
+          <td>${r.fair_value ? f(r.fair_value.lasso.gap, 0) : "&ndash;"}</td><td>${r.asof}</td></tr>`).join("") ||
+          `<tr><td colspan="7">No model call above Noise today.</td></tr>`}</table>
+      <p class="small">Euro-area spreads use monthly ECB data, so they lag by up to about six weeks. Model output, not my calls; those live in the Calls log.
+        Not investment advice. <a href="${BASE}/">Full dashboard &rarr;</a></p>`;
+  } catch (e) {
+    el.innerHTML = `<p class="small">Model readings are temporarily unavailable. <a href="${BASE}/">Open the dashboard &rarr;</a></p>`;
+  }
+})();
+</script>

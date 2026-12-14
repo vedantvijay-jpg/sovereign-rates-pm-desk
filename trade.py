@@ -6,6 +6,7 @@
     python trade.py open "JP 10Y" payer --dv01 3000 --level 270.5 --date 2026-12-14
     python trade.py close 1                      # at the latest level (or --level / --date)
     python trade.py list                         # open trades, MTM, and model agreement
+    python trade.py export                       # call log as HTML for Marketpad (output/calls_marketpad.html)
 
 --target / --stop are levels in bp (or "auto" = 1σ of 3m risk in your favour / against you);
 --expires closes the trade on that date. Every run (run.py, trade.py, pm.py) checks the price
@@ -31,7 +32,7 @@ def main():
     o.add_argument("--stop", help="stop-loss level in bp, or 'auto'")
     o.add_argument("--expires", help="close automatically on this date (YYYY-MM-DD)")
     c = sub.add_parser("close"); c.add_argument("id"); c.add_argument("--level", type=float); c.add_argument("--date")
-    sub.add_parser("list")
+    sub.add_parser("list"); sub.add_parser("export")
     a = ap.parse_args()
     if a.cmd == "open" and a.instrument not in INSTRUMENTS:
         raise SystemExit(f"unknown instrument {a.instrument!r}; choose from {list(INSTRUMENTS)}")
@@ -53,6 +54,11 @@ def main():
         row = BK.close_trade(res, a.id, a.level, a.date)
         print(f"closed #{row['id']} {row['instrument']} at {row['exit_level_bp']} bp: P&L {float(row['realised_pnl']) / 1e3:+.1f}k")
     print(BK.text(BK.mark(res, paths)))
+    if a.cmd == "export":
+        from pathlib import Path
+        out = Path(__file__).resolve().parent / "output" / "calls_marketpad.html"
+        out.parent.mkdir(exist_ok=True); out.write_text(BK.marketpad_html(res))
+        print(f"\nwrote {out}: paste its table into the Calls section of Marketpad")
 
 
 if __name__ == "__main__":

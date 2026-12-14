@@ -211,3 +211,35 @@ so you can see whether your overrides add value. Open MTM {b['open_mtm'] / 1e3:+
 <th>MTM</th><th>Target / stop</th><th>Model at entry</th><th>Model now</th><th>Thesis</th></tr></thead><tbody>{o or '<tr><td colspan=11>No open trades</td></tr>'}</tbody></table></div>
 {f'<div class="card"><table class="num"><thead><tr><th>ID</th><th>Instrument</th><th>Side</th><th>Dates</th><th>Levels</th><th>P&L</th><th>vs model</th><th>Thesis</th></tr></thead><tbody>{c}</tbody></table><p class="note">{summ}</p></div>' if b['closed'] else ''}
 </section>"""
+
+
+def marketpad_html(res: dict) -> str:
+    """Call log as an HTML table in Marketpad's format: Opened / Call / Thesis / Wrong if… / Status."""
+    def call_cell(x):
+        bits = [f"Entry {float(x['entry_level_bp']):+.0f}bp"]
+        if x["target_bp"]: bits.append(f"Target {float(x['target_bp']):+.0f}bp")
+        if x["stop_bp"]: bits.append(f"Stop {float(x['stop_bp']):+.0f}bp")
+        if x["expires"]: bits.append(f"until {x['expires']}")
+        return f"<b>{html.escape(x['instrument'])} {html.escape(x['side'])}</b><br><small>{' · '.join(bits)}</small>"
+
+    def wrong_if(x):
+        inst = INSTRUMENTS[x["instrument"]]
+        if x["stop_bp"]:
+            direction = "above" if _sign(x["instrument"], x["side"]) > 0 else "below"
+            return f"{html.escape(x['instrument'])} goes {direction} {float(x['stop_bp']):+.0f}bp"
+        return "–"
+
+    def status(x):
+        if x["status"] == "open":
+            r = res.get(x["instrument"])
+            now = f" · now {r['level_bp']:+.0f}bp ({r['asof']})" if r else ""
+            return f"Open{now}"
+        moved = _sign(x["instrument"], x["side"]) * (float(x["entry_level_bp"]) - float(x["exit_level_bp"]))
+        why = {"target": "target hit", "stop": "stopped out", "expiry": "expired", "manual": "closed"}.get(x["exit_reason"], "closed")
+        return f"Closed {x['exit_date']}: {why}, {moved:+.0f}bp {'✓' if moved > 0 else '✗'}"
+
+    rows = sorted(load(), key=lambda x: x["entry_date"], reverse=True)
+    body = "".join(f"<tr><td>{x['entry_date']}</td><td>{call_cell(x)}</td><td>{html.escape(x['thesis'])}</td>"
+                   f"<td>{wrong_if(x)}</td><td>{status(x)}</td></tr>" for x in rows)
+    return ("<table>\n<thead><tr><th>Opened</th><th>Call</th><th>Thesis</th><th>Wrong if…</th><th>Status</th></tr></thead>\n"
+            f"<tbody>{body}</tbody>\n</table>")

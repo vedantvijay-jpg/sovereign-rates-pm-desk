@@ -1,5 +1,8 @@
 # Sovereign–Bank Doom-Loop Monitor
 
+> **Not investment advice.** Model output and paper trades are for research and discussion only. Readings appear on [Marketpad](https://marketpadvv.com) under MONITOR.
+
+
 A dashboard that tracks 10Y sovereign spreads against bank-stress indicators for **Italy, France, the UK, the US and Japan** (benchmarked to the German Bund) and flags sovereign–bank doom loops. It also:
 
 * models how a shock moves through to bank balance sheets, using VAR dynamics estimated on the 2008-13 Eurozone crisis
@@ -165,3 +168,14 @@ dCET1 = sov_share * duration * dy * fv_share / rwa_density
 * Coefficients with the wrong economic sign are pinned to priors (debt: 0.5–4 bp per pp of debt/GDP, from the literature). They are marked `*` in the dashboard.
 * FRED is not used because it throttles scripted clients. `data.fred()` is still available if you have an API key or a different network.
 * The monthly backtests contain few trades, so read the Sharpe ratios together with the parameter sweep heatmap.
+
+
+## Data attribution
+
+* ECB, Eurostat, OECD, Bank of England, US Treasury, Bundesbank and Japan Ministry of Finance data are used under their public-reuse terms, with attribution.
+* Economic Policy Uncertainty: Baker, S.R., Bloom, N. and Davis, S.J. (2016), "Measuring Economic Policy Uncertainty", *Quarterly Journal of Economics* 131(4); data from policyuncertainty.com.
+* Bank equity baskets, VIX and the ICE BofA MOVE index come via Yahoo Finance. They are published only as derived statistics (stress z-scores and deviations from their means), never as raw prices.
+
+## Licence
+
+MIT. See `LICENSE`.

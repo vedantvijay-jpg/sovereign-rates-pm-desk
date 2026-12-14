@@ -404,6 +404,27 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
     for c, s_ in (mac["epu"] or {}).items():
         M[f"EPU {c}"] = on_grid(s_, midx, 2)
 
+    # last REAL observation of every raw source (before forward-fills hide staleness)
+    def _last(x):
+        return str(x.dropna().index[-1].date()) if x is not None and len(x.dropna()) else None
+    fresh = {}
+    for c, s_ in dy.items(): fresh[f"daily:{c if c in C.EXTRA_DAILY else c + ' 10Y'}"] = _last(s_)
+    for c, s_ in my.items(): fresh[f"monthly_yield:{c} 10Y"] = _last(s_)
+    for c, s_ in ciss.items(): fresh[f"daily:CISS {c}"] = _last(s_)
+    for t_, s_ in px.items(): fresh[f"daily:{t_}"] = _last(s_)
+    for key, cat in (("cpi", "monthly_macro:CPI"), ("unemp", "monthly_macro:UNEMP"), ("short", "monthly_macro:3M rate"),
+                     ("hicp", "monthly_macro:HICP"), ("sovhold", "monthly_ecb:Bank home bias"),
+                     ("target2", "monthly_ecb:TARGET2"), ("epu", "monthly_macro:EPU"),
+                     ("policy_override", "daily:Policy rate")):
+        for c, s_ in (mac.get(key) or {}).items():
+            if key == "cpi" and c in C.ECB_HICP:            # euro CPI comes from ECB/Eurostat HICP
+                continue
+            if key == "short" and c in C.POLICY_OVERRIDE:   # UK/US policy from BoE / Treasury
+                continue
+            fresh[f"{cat} {c}"] = _last(s_)
+    (ROOT / "data").mkdir(exist_ok=True)
+    (ROOT / "data" / "freshness.json").write_text(json.dumps({"built": str(today.date()), "last_obs": fresh}, indent=1))
+
     out = ROOT / "data"
     Mp, Dp = Panel(M), Panel(D)
     Mp.save(out / "panel_monthly.pkl"); Dp.save(out / "panel_daily.pkl")

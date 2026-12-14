@@ -384,6 +384,7 @@ table{{border-collapse:collapse;width:100%;font-size:12.5px}} th{{text-align:lef
 td{{border-bottom:1px solid var(--grid);padding:5px 8px}} table.num td{{font-variant-numeric:tabular-nums}}
 .scroll{{display:block;max-height:420px;overflow:auto}} .se{{color:var(--ink2);font-size:11px}}
 .note{{font-size:12px;color:var(--ink2)}}
+.stale{{margin:12px 32px 0;padding:10px 14px;border:1px solid #f18a59;border-radius:8px;background:#fff4ee;font-size:13px}}
 .h3{{display:block;font-size:13px;margin:10px 0 4px}} tr.pick{{cursor:pointer}} tr.pick:hover td{{background:#f4f8fe}}
 .rel{{white-space:nowrap;font-size:11.5px;border-radius:999px;padding:1px 8px;border:1px solid rgba(11,11,11,.12)}}
 .rel-strong{{background:#cce3fd}} .rel-moderate{{background:#e8f1fc}} .rel-weak{{background:#f6f6f6}} .rel-no{{color:var(--ink2)}}
@@ -393,7 +394,9 @@ td{{border-bottom:1px solid var(--grid);padding:5px 8px}} table.num td{{font-var
 </style></head><body>
 <header><h1>Sovereign–Bank Doom-Loop Monitor</h1>
 <div class="sub">Italy · France · United Kingdom · United States · Japan, benchmarked to the German Bund · data as of {asof} ·
-sources: ECB, Eurostat, Bundesbank, Bank of England, Japan MoF, OECD, Yahoo Finance</div></header>
+sources: ECB, Eurostat, Bundesbank, Bank of England, US Treasury, Japan MoF, OECD, Economic Policy Uncertainty, Yahoo Finance-derived indicators</div>
+<div class="sub"><b>Not investment advice.</b> Model output and paper trades for research and discussion only.</div></header>
+{ctx.get('stale_banner', '')}
 <nav><a href="#today">Today</a><a href="#pm">PM sheet</a>{'<a href="#book">My book</a>' if ctx.get('book_html') else ''}<a href="#yields">Yields</a><a href="#spreads">Spreads</a><a href="#doom">Doom-loop monitor</a>
 <a href="#transmission">Shock transmission</a><a href="#stress">Stress tests</a><a href="#trading">Paper trading</a><a href="#method">Method</a></nav>
 <main>
@@ -444,11 +447,18 @@ but a doom-loop override flips it to a widener when bank stress is high, co-move
 <div class="grid2"><div class="card">{figs['sweep']}</div><div class="card"><b style="font-size:13px">Latest paper trades</b>{trades_tbl}</div></div></section>
 
 <section id="method"><h2>Method, data and caveats</h2><div class="card note">
-<p><b>Data.</b> Monthly 10Y yields: ECB long-term convergence rates (IT, FR, DE). For the UK, US and Japan the monthly figure is the average of daily BoE 10Y nominal zero-coupon, CBOE ^TNX and MoF JGB 10Y yields. Daily Bund yields come from the Bundesbank.
-There is no free daily BTP/OAT feed, so euro spreads are monthly. Bank stress combines equal-weighted bank equity baskets (Yahoo Finance) with the ECB CISS. Macro data: HICP from the ECB and Eurostat, CPI and unemployment from the OECD.
-Debt/GDP (general-government gross financial liabilities) and real GDP growth are OECD Economic Outlook annual figures, interpolated monthly. The current year is an OECD projection. Short rates are the OECD 3-month interbank rate, used as a policy-rate proxy.</p>
-<p><b>Caveats.</b> Bank balance-sheet parameters are illustrative, so calibrate them to EBA transparency, FR Y-9C and BoJ FSR data before you rely on CET1 numbers.
-Overlapping 12-month regressions show association, not causation. The VAR is reduced-form and the Cholesky ordering puts the sovereign first. The backtest has a small number of monthly trades, so read Sharpe ratios together with the parameter sweep.</p>
+<p><b>Data.</b> Monthly 10Y yields for Italy, France, Spain, Portugal, Greece and Germany: ECB long-term convergence yields. There is no free daily BTP/OAT feed, so euro spreads are monthly averages.
+Daily yields: the official US Treasury par yield curve, Bank of England nominal zero-coupon yields, Bundesbank, and Japan Ministry of Finance JGB yields.
+Policy rates: BoE Bank Rate, the US 3-month T-bill, and the OECD 3-month interbank rate (euro area, Japan). Inflation: ECB/Eurostat HICP (euro area) and OECD CPI (UK, US, Japan).
+Unemployment: OECD. Debt/GDP, deficit/GDP and real GDP: OECD Economic Outlook annual figures, interpolated (the current year is a projection).
+Bank home bias and TARGET2 balances: ECB statistical data warehouse. Systemic stress: ECB CISS.</p>
+<p><b>Attribution.</b> Economic Policy Uncertainty indices: Baker, S.R., Bloom, N. and Davis, S.J. (2016), "Measuring Economic Policy Uncertainty", <i>Quarterly Journal of Economics</i> 131(4), data from policyuncertainty.com.
+Bank equity baskets, VIX and the ICE BofA MOVE index are sourced via Yahoo Finance and appear here only as derived statistics (stress z-scores and deviations from 5-year means), not as raw prices.
+ECB, Eurostat, OECD, BoE, US Treasury, Bundesbank and Japan MoF data are used under their public-reuse terms with attribution.</p>
+<p><b>Caveats.</b> Bank balance-sheet parameters other than the Italian and French sovereign share (ECB data) are illustrative.
+Overlapping 12-month regressions show association, not causation. The VAR is reduced-form, with the Cholesky ordering placing the sovereign first. Backtests contain few monthly trades.
+Indicator t-stats treat instruments as independent, so correlated spreads overstate significance. <b>Not investment advice:</b> model output and paper trades for research and discussion only.</p>
+<p><b>Data freshness</b> (last real observation of each source used, before any gap-filling):</p>{ctx.get('fresh_table', '')}
 </div></section>
 </main></body></html>"""
 

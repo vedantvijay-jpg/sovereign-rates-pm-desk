@@ -28,6 +28,7 @@ from doomloop import dashboard as V
 from doomloop import ev as E
 from doomloop import indicators as I
 from doomloop import book as BK
+from doomloop import freshness as FR
 from doomloop import pm_sheet as PM
 from doomloop import transmission as T
 from doomloop.data import load
@@ -167,7 +168,17 @@ def main():
                 bt=V.fig_backtests(bt), sweep=V.fig_sweep(sweep, lbs, zs, "IT-DE"))
     out = ROOT / "output"; out.mkdir(exist_ok=True)
     heat = PM.ic_heatmap(res).to_html(full_html=False, include_plotlyjs=False, config={"displaylogo": False})
+    fresh = FR.check()
+    print(FR.text(fresh))
+    meta["freshness"] = {"built": fresh["built"], "late": fresh["late"]}
+    meta["doom"] = {c: {"name": C.NAMES[c], "score": _last(M.dates, mon[c]["score"])[1],
+                        "regime": A.regime(_last(M.dates, mon[c]["score"])[1]),
+                        "bank_stress": _last(M.dates, mon[c]["bsi"])[1],
+                        "asof": str(M.dates[_last(M.dates, mon[c]["score"])[0]])[:7]
+                        if _last(M.dates, mon[c]["score"])[0] is not None else None}
+                    for c in C.DOOM_COUNTRIES}
     ctx = dict(M=M, D=D, S=S, mon=mon, trans=trans, sm=sm, stress=stress, bt=bt, figs=figs, commentary=comm,
+               stale_banner=FR.banner_html(fresh), fresh_table=FR.table_html(fresh),
                pm_html=PM.html_section(res, views, meta, heat))
     from doomloop.pipeline import price_paths
     bk = BK.mark(res, price_paths(M, D)) if not a.web else BK.mark(res)
@@ -181,6 +192,10 @@ def main():
     if not a.web:
         (out / "dashboard.html").write_text(V.build_html(ctx))
     else:  # publishable bundle: small HTML (Plotly via CDN) + machine-readable readings
+        if fresh["critical_late"]:
+            raise SystemExit("REFUSING TO PUBLISH: core yield data is stale -> "
+                             + ", ".join(r["series"] for r in fresh["critical_late"])
+                             + ". The previous site stays live.")
         site = ROOT / "site"; site.mkdir(exist_ok=True)
         (site / "index.html").write_text(V.build_html(ctx, plotly_cdn=True))
         (site / "pm_sheet.json").write_text(PM.to_json(res, {}, meta))
