@@ -5,7 +5,7 @@ site/
 # generated each run (summary.png kept for the README)
 output/*
 !output/summary.png
-# private: your views and your trades / call log (remove these lines to publish a track record)
+# private: your standing views and the model-vs-view snapshot log.
+# ledger/trades.csv and ledger/marks.csv ARE committed: they are the public, timestamped call record.
 views.toml
-ledger/trades.csv
 ledger/pm_calls.jsonl

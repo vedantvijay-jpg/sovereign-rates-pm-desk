@@ -397,7 +397,7 @@ td{{border-bottom:1px solid var(--grid);padding:5px 8px}} table.num td{{font-var
 sources: ECB, Eurostat, Bundesbank, Bank of England, US Treasury, Japan MoF, OECD, Economic Policy Uncertainty, Yahoo Finance-derived indicators</div>
 <div class="sub"><b>Not investment advice.</b> Model output and paper trades for research and discussion only.</div></header>
 {ctx.get('stale_banner', '')}
-<nav><a href="#today">Today</a><a href="#pm">PM sheet</a>{'<a href="#book">My book</a>' if ctx.get('book_html') else ''}<a href="#yields">Yields</a><a href="#spreads">Spreads</a><a href="#doom">Doom-loop monitor</a>
+<nav><a href="#today">Today</a><a href="#pm">PM sheet</a>{'<a href="#book">Calls &amp; P&amp;L</a>' if ctx.get('book_html') else ''}<a href="#yields">Yields</a><a href="#spreads">Spreads</a><a href="#doom">Doom-loop monitor</a>
 <a href="#transmission">Shock transmission</a><a href="#stress">Stress tests</a><a href="#trading">Paper trading</a><a href="#method">Method</a></nav>
 <main>
 <section id="today"><h2>Bond market trends today</h2>

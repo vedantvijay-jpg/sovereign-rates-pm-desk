@@ -7,6 +7,7 @@
     python trade.py close 1                      # at the latest level (or --level / --date)
     python trade.py list                         # open trades, MTM, and model agreement
     python trade.py export                       # call log as HTML for Marketpad (output/calls_marketpad.html)
+    python trade.py mark 2 52.5                  # record your own quote (euro spreads only update monthly in the model)
 
 --target / --stop are levels in bp (or "auto" = 1σ of 3m risk in your favour / against you);
 --expires closes the trade on that date. Every run (run.py, trade.py, pm.py) checks the price
@@ -33,13 +34,14 @@ def main():
     o.add_argument("--expires", help="close automatically on this date (YYYY-MM-DD)")
     c = sub.add_parser("close"); c.add_argument("id"); c.add_argument("--level", type=float); c.add_argument("--date")
     sub.add_parser("list"); sub.add_parser("export")
+    mk = sub.add_parser("mark"); mk.add_argument("id"); mk.add_argument("level", type=float); mk.add_argument("--date")
     a = ap.parse_args()
     if a.cmd == "open" and a.instrument not in INSTRUMENTS:
         raise SystemExit(f"unknown instrument {a.instrument!r}; choose from {list(INSTRUMENTS)}")
 
     res, _, paths = pm_results(with_paths=True)
     if a.cmd == "open":
-        row = BK.open_trade(res, a.instrument, a.side, a.dv01, a.thesis, a.level, a.date, a.target, a.stop, a.expires)
+        row = BK.open_trade(res, a.instrument, a.side, a.dv01, a.thesis, a.level, a.date, a.target, a.stop, a.expires, paths)
         r = res[a.instrument]
         print(f"opened #{row['id']}: {row['side']} {row['instrument']} DV01 {float(row['dv01']):,.0f} at "
               f"{row['entry_level_bp']} bp. Model: {r['model_side']} [{r['conviction']['tier']}, edge {r['edge']:+.2f}σ]"
@@ -50,6 +52,9 @@ def main():
               + (f" · stop {row['stop_bp']} bp (-{abs(float(row['entry_level_bp']) - float(row['stop_bp'])) * a.dv01 / 1e3:.0f}k)"
                  if row["stop_bp"] else "")
               + (f" · expires {row['expires']}" if row["expires"] else ""))
+    elif a.cmd == "mark":
+        BK.add_mark(a.id, a.level, a.date)
+        print(f"recorded your mark for #{a.id}: {a.level:.1f} bp on {a.date or 'today'}")
     elif a.cmd == "close":
         row = BK.close_trade(res, a.id, a.level, a.date)
         print(f"closed #{row['id']} {row['instrument']} at {row['exit_level_bp']} bp: P&L {float(row['realised_pnl']) / 1e3:+.1f}k")
@@ -57,7 +62,7 @@ def main():
     if a.cmd == "export":
         from pathlib import Path
         out = Path(__file__).resolve().parent / "output" / "calls_marketpad.html"
-        out.parent.mkdir(exist_ok=True); out.write_text(BK.marketpad_html(res))
+        out.parent.mkdir(exist_ok=True); out.write_text(BK.marketpad_html(res, paths))
         print(f"\nwrote {out}: paste its table into the Calls section of Marketpad")
 
 

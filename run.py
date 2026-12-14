@@ -181,10 +181,10 @@ def main():
                stale_banner=FR.banner_html(fresh), fresh_table=FR.table_html(fresh),
                pm_html=PM.html_section(res, views, meta, heat))
     from doomloop.pipeline import price_paths
-    bk = BK.mark(res, price_paths(M, D)) if not a.web else BK.mark(res)
-    if not a.web:
-        ctx["book_html"] = BK.html_section(bk)
-        print(BK.text(bk))
+    bk = BK.mark(res, price_paths(M, D))        # published calls are public; private views are not
+    ctx["book_html"] = BK.html_section(bk, public=a.web)
+    meta["book"] = BK.to_public(bk)
+    print(BK.text(bk))
     (out / "pm_sheet.json").write_text(PM.to_json(res, views, meta))
     rows = PM.to_rows(res)
     with open(out / "pm_sheet.csv", "w", newline="") as f:
