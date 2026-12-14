@@ -9,11 +9,21 @@ from . import transmission as T
 from .data import load
 
 
-def pm_results(refresh: bool = False):
+def price_paths(M, D) -> dict:
+    """Level history per instrument for auto-exits: daily if every leg has daily data."""
+    out = {}
+    for n, inst in I.INSTRUMENTS.items():
+        P = D if all(leg in D for leg in inst.legs) else M
+        out[n] = (P.dates, inst.level(P))
+    return out
+
+
+def pm_results(refresh: bool = False, with_paths: bool = False):
     warnings.filterwarnings("ignore", category=RuntimeWarning)
-    M, _ = load(refresh=refresh)
+    M, D = load(refresh=refresh)
     T.calibrate_bank_book(M)
     mon = A.monitor_all(M)
     trans = {c: T.fit_transmission(M, c, bands=False) for c in C.COUNTRIES}
     stress = T.run_stress(M, T.StressModel.fit(M), trans)
-    return E.analyse_all(I.build_all(M, mon), M.dates, stress)
+    res, meta = E.analyse_all(I.build_all(M, mon), M.dates, stress)
+    return (res, meta, price_paths(M, D)) if with_paths else (res, meta)

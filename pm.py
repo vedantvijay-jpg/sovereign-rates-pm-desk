@@ -35,7 +35,11 @@ def main():
     if a.instrument and a.instrument not in I.INSTRUMENTS:
         raise SystemExit(f"unknown instrument {a.instrument!r}; choose from {list(I.INSTRUMENTS)}")
 
-    res, meta = pm_results(a.refresh)
+    res, meta, paths = pm_results(a.refresh, with_paths=True)
+    from doomloop import book as BK
+    for x in BK.check_exits(res, paths):   # auto-close anything that hit its target/stop/expiry
+        print(f">> AUTO-CLOSED #{x['id']} {x['instrument']}: {x['exit_reason']} on {x['exit_date']}, "
+              f"P&L {float(x['realised_pnl']) / 1e3:+.1f}k")
     views = PM.load_views()
     if a.instrument and a.view is not None:
         views[a.instrument] = {**views.get(a.instrument, {}), "expected_bp": a.view}

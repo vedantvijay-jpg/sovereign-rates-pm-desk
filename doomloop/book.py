@@ -21,15 +21,16 @@ from .indicators import INSTRUMENTS
 ROOT = Path(__file__).resolve().parent.parent
 BLOTTER = ROOT / "ledger" / "trades.csv"
 FIELDS = ["id", "instrument", "side", "dv01", "entry_date", "entry_level_bp", "thesis",
+          "target_bp", "stop_bp", "expires",
           "model_side_at_entry", "model_edge_at_entry", "conviction_at_entry",
-          "exit_date", "exit_level_bp", "realised_pnl", "status"]
+          "exit_date", "exit_level_bp", "realised_pnl", "exit_reason", "status"]
 
 
 def load() -> list[dict]:
     if not BLOTTER.exists():
         return []
     with open(BLOTTER, newline="") as f:
-        return list(csv.DictReader(f))
+        return [{k: r.get(k, "") or "" for k in FIELDS} for r in csv.DictReader(f)]
 
 
 def save(rows: list[dict]):
@@ -52,22 +53,42 @@ def _carry(r: dict, row: dict, until: str) -> float:
     return _sign(row["instrument"], row["side"]) * r["carry_bp_yr"] / 1e4 * notional * max(days, 0) / 365
 
 
+def _resolve_levels(r: dict, sgn: int, entry: float, target, stop):
+    """'auto' = 1 sigma (3m, risk-calibrated) in your favour / against you. Checks direction."""
+    sig = r["sigma_bp"]
+    t = entry - sgn * sig if target == "auto" else (float(target) if target not in (None, "") else None)
+    s_ = entry + sgn * sig if stop == "auto" else (float(stop) if stop not in (None, "") else None)
+    good = "below" if sgn > 0 else "above"
+    if t is not None and sgn * (entry - t) <= 0:
+        raise SystemExit(f"target {t:.1f} must be {good} the entry level {entry:.1f} for this side")
+    if s_ is not None and sgn * (entry - s_) >= 0:
+        raise SystemExit(f"stop {s_:.1f} must be {'above' if sgn > 0 else 'below'} the entry level {entry:.1f} for this side")
+    return t, s_
+
+
 def open_trade(res: dict, instrument: str, side: str, dv01: float, thesis: str = "",
-               level: float | None = None, on: str | None = None) -> dict:
-    r = res[instrument]; _sign(instrument, side)
+               level: float | None = None, on: str | None = None,
+               target=None, stop=None, expires: str | None = None) -> dict:
+    r = res[instrument]; sgn = _sign(instrument, side)
+    entry = level if level is not None else r["level_bp"]
+    tgt, stp = _resolve_levels(r, sgn, entry, target, stop)
     rows = load()
     row = {"id": str(1 + max([int(x["id"]) for x in rows], default=0)), "instrument": instrument, "side": side,
            "dv01": f"{dv01:.0f}", "entry_date": on or str(date.today()),
-           "entry_level_bp": f"{level if level is not None else r['level_bp']:.2f}", "thesis": thesis,
+           "entry_level_bp": f"{entry:.2f}", "thesis": thesis,
+           "target_bp": "" if tgt is None else f"{tgt:.2f}", "stop_bp": "" if stp is None else f"{stp:.2f}",
+           "expires": expires or "",
            "model_side_at_entry": r["model_side"], "model_edge_at_entry": f"{r['edge']:+.3f}",
            "conviction_at_entry": r["conviction"]["tier"], "exit_date": "", "exit_level_bp": "",
-           "realised_pnl": "", "status": "open"}
+           "realised_pnl": "", "exit_reason": "", "status": "open"}
     rows.append(row); save(rows)
     return row
 
 
-def close_trade(res: dict, trade_id: str, level: float | None = None, on: str | None = None) -> dict:
-    rows = load()
+def close_trade(res: dict, trade_id: str, level: float | None = None, on: str | None = None,
+                reason: str = "manual", rows: list | None = None) -> dict:
+    own = rows is None
+    rows = load() if own else rows
     row = next((x for x in rows if x["id"] == str(trade_id) and x["status"] == "open"), None)
     if row is None:
         raise SystemExit(f"no open trade with id {trade_id}")
@@ -76,13 +97,48 @@ def close_trade(res: dict, trade_id: str, level: float | None = None, on: str | 
     on = on or str(date.today())
     pnl = _sign(row["instrument"], row["side"]) * (float(row["entry_level_bp"]) - lvl) * float(row["dv01"]) \
         + _carry(r, row, on)
-    row.update(exit_date=on, exit_level_bp=f"{lvl:.2f}", realised_pnl=f"{pnl:.0f}", status="closed")
-    save(rows)
+    row.update(exit_date=on, exit_level_bp=f"{lvl:.2f}", realised_pnl=f"{pnl:.0f}", exit_reason=reason,
+               status="closed")
+    if own:
+        save(rows)
     return row
 
 
-def mark(res: dict) -> dict:
-    """Mark open trades to market and summarise the book, incl. agreement with the model."""
+def check_exits(res: dict, paths: dict) -> list[dict]:
+    """Auto-close open trades whose target, stop or expiry was hit since entry.
+
+    paths: instrument -> (dates datetime64[D], levels bp), daily where available.
+    Walks the path from the day after entry; the first trigger wins. Fills: target at the
+    target level (a resting limit order), stop at the observed level on that day (gaps
+    hurt), expiry at that day's level."""
+    rows, closed = load(), []
+    for row in rows:
+        if row["status"] != "open" or row["instrument"] not in paths:
+            continue
+        d, x = paths[row["instrument"]]
+        sgn = _sign(row["instrument"], row["side"])
+        tgt = float(row["target_bp"]) if row["target_bp"] else None
+        stp = float(row["stop_bp"]) if row["stop_bp"] else None
+        exp = np.datetime64(row["expires"][:10]) if row["expires"] else None
+        m = (d > np.datetime64(row["entry_date"][:10])) & ~np.isnan(x)
+        for di, xi in zip(d[m], x[m]):
+            hit = None
+            if tgt is not None and sgn * (tgt - xi) >= 0:      # level moved through the target
+                hit = ("target", tgt)
+            elif stp is not None and sgn * (xi - stp) >= 0:     # level moved through the stop
+                hit = ("stop", xi)
+            elif exp is not None and di >= exp:
+                hit = ("expiry", xi)
+            if hit:
+                closed.append(close_trade(res, row["id"], hit[1], str(di)[:10], hit[0], rows)); break
+    if closed:
+        save(rows)
+    return closed
+
+
+def mark(res: dict, paths: dict | None = None) -> dict:
+    """Auto-exit (target/stop/expiry), mark open trades to market, summarise the book."""
+    auto = check_exits(res, paths) if paths else []
     rows, today = load(), str(date.today())
     open_, closed = [], []
     for row in rows:
@@ -102,7 +158,7 @@ def mark(res: dict) -> dict:
         p = np.array([x["pnl"] for x in xs])
         return {"n": len(p), "hit": float((p > 0).mean() * 100) if len(p) else None,
                 "total": float(p.sum()) if len(p) else 0.0}
-    return {"open": open_, "closed": closed, "open_mtm": float(sum(x["mtm"] for x in open_)),
+    return {"auto_closed": auto, "open": open_, "closed": closed, "open_mtm": float(sum(x["mtm"] for x in open_)),
             "open_risk": float(np.sqrt(sum(x["risk_1sigma"] ** 2 for x in open_))),
             "closed_all": stats(closed), "closed_agreed": stats([x for x in closed if x["agreed"]]),
             "closed_overrode": stats([x for x in closed if not x["agreed"]])}
@@ -110,12 +166,16 @@ def mark(res: dict) -> dict:
 
 def text(b: dict) -> str:
     L = ["MY BOOK"]
+    for x in b.get("auto_closed", []):
+        L.append(f"  >> AUTO-CLOSED #{x['id']} {x['instrument']} {x['side']}: {x['exit_reason']} hit on {x['exit_date']} "
+                 f"at {float(x['exit_level_bp']):.1f} bp, P&L {float(x['realised_pnl']) / 1e3:+.1f}k")
     if not b["open"] and not b["closed"]:
         return "MY BOOK: no trades yet. Record one with: python trade.py open IT-DE tightener --dv01 5000 --thesis \"...\""
     for x in b["open"]:
         L.append(f"  #{x['id']:>3s} {x['instrument']:11s} {x['side']:10s} DV01 {float(x['dv01']):>7,.0f}  "
                  f"entry {float(x['entry_level_bp']):7.1f} ({x['entry_date']})  now {x['level_now']:7.1f} ({x['asof']})  "
-                 f"MTM {x['mtm'] / 1e3:+7.1f}k  model now: {x['model_side_now']} [{x['conviction_now']}]"
+                 f"MTM {x['mtm'] / 1e3:+7.1f}k  target {x['target_bp'] or '–'} / stop {x['stop_bp'] or '–'}"
+                 f"{(' / expires ' + x['expires']) if x['expires'] else ''}  model now: {x['model_side_now']} [{x['conviction_now']}]"
                  f"{'' if x['agrees_now'] else '  <- model disagrees'}")
     L.append(f"  open MTM {b['open_mtm'] / 1e3:+.1f}k · 1σ 3m risk ≈ {b['open_risk'] / 1e3:.0f}k (uncorrelated approx.)")
     for lbl, k in (("all closed", "closed_all"), ("agreed with model", "closed_agreed"), ("overrode model", "closed_overrode")):
@@ -132,12 +192,14 @@ def html_section(b: dict) -> str:
     o = "".join(tr([f"#{x['id']}", f"<b>{html.escape(x['instrument'])}</b>", x["side"], f"{float(x['dv01']):,.0f}",
                     f"{float(x['entry_level_bp']):.1f} <span class='se'>{x['entry_date']}</span>",
                     f"{x['level_now']:.1f} <span class='se'>{x['asof']}</span>", f"<b>{x['mtm'] / 1e3:+.1f}k</b>",
+                    f"{x['target_bp'] or '–'} / {x['stop_bp'] or '–'}" + (f" <span class='se'>exp {x['expires']}</span>" if x['expires'] else ""),
                     f"{x['model_side_at_entry']} <span class='se'>[{x['conviction_at_entry']}]</span>",
                     f"{x['model_side_now']} <span class='se'>[{x['conviction_now']}]</span>"
                     + ("" if x["agrees_now"] else " <b>⚠ disagrees</b>"),
                     html.escape(x["thesis"])]) for x in b["open"])
     c = "".join(tr([f"#{x['id']}", html.escape(x["instrument"]), x["side"], f"{x['entry_date']} → {x['exit_date']}",
-                    f"{float(x['entry_level_bp']):.1f} → {float(x['exit_level_bp']):.1f}", f"<b>{x['pnl'] / 1e3:+.1f}k</b>",
+                    f"{float(x['entry_level_bp']):.1f} → {float(x['exit_level_bp']):.1f} <span class='se'>{x['exit_reason']}</span>",
+                    f"<b>{x['pnl'] / 1e3:+.1f}k</b>",
                     "agreed" if x["agreed"] else "overrode", html.escape(x["thesis"])]) for x in b["closed"])
     summ = " · ".join(f"{lbl}: n={b[k]['n']}, hit {b[k]['hit']:.0f}%, {b[k]['total'] / 1e3:+.1f}k"
                       for lbl, k in (("All closed", "closed_all"), ("Agreed with model", "closed_agreed"),
@@ -146,6 +208,6 @@ def html_section(b: dict) -> str:
 <p class="lede">Trades recorded with <code>python trade.py</code>, marked to the latest level with carry accrued. Each trade stores the model's call at entry,
 so you can see whether your overrides add value. Open MTM {b['open_mtm'] / 1e3:+.1f}k · 1σ 3-month risk ≈ {b['open_risk'] / 1e3:.0f}k.</p>
 <div class="card"><table class="num"><thead><tr><th>ID</th><th>Instrument</th><th>Side</th><th>DV01</th><th>Entry</th><th>Now</th>
-<th>MTM</th><th>Model at entry</th><th>Model now</th><th>Thesis</th></tr></thead><tbody>{o or '<tr><td colspan=10>No open trades</td></tr>'}</tbody></table></div>
+<th>MTM</th><th>Target / stop</th><th>Model at entry</th><th>Model now</th><th>Thesis</th></tr></thead><tbody>{o or '<tr><td colspan=11>No open trades</td></tr>'}</tbody></table></div>
 {f'<div class="card"><table class="num"><thead><tr><th>ID</th><th>Instrument</th><th>Side</th><th>Dates</th><th>Levels</th><th>P&L</th><th>vs model</th><th>Thesis</th></tr></thead><tbody>{c}</tbody></table><p class="note">{summ}</p></div>' if b['closed'] else ''}
 </section>"""

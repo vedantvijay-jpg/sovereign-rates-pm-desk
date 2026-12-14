@@ -169,7 +169,8 @@ def main():
     heat = PM.ic_heatmap(res).to_html(full_html=False, include_plotlyjs=False, config={"displaylogo": False})
     ctx = dict(M=M, D=D, S=S, mon=mon, trans=trans, sm=sm, stress=stress, bt=bt, figs=figs, commentary=comm,
                pm_html=PM.html_section(res, views, meta, heat))
-    bk = BK.mark(res)
+    from doomloop.pipeline import price_paths
+    bk = BK.mark(res, price_paths(M, D)) if not a.web else BK.mark(res)
     if not a.web:
         ctx["book_html"] = BK.html_section(bk)
         print(BK.text(bk))

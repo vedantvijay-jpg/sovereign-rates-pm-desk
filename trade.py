@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """Record your calls as trades and track them against the model.
 
-    python trade.py open IT-DE tightener --dv01 5000 --thesis "ECB backstop; carry"
+    python trade.py open IT-DE tightener --dv01 5000 --target 105 --stop 135 --thesis "ECB backstop; carry"
+    python trade.py open UK-DE tightener --dv01 4000 --target auto --stop auto --expires 2027-03-31
     python trade.py open "JP 10Y" payer --dv01 3000 --level 270.5 --date 2026-12-14
     python trade.py close 1                      # at the latest level (or --level / --date)
     python trade.py list                         # open trades, MTM, and model agreement
+
+--target / --stop are levels in bp (or "auto" = 1σ of 3m risk in your favour / against you);
+--expires closes the trade on that date. Every run (run.py, trade.py, pm.py) checks the price
+path since entry and closes trades automatically when a target, stop or expiry is hit.
 
 The entry level defaults to the latest level in the model (monthly for euro spreads, so pass
 --level for your actual fill). Trades live in ledger/trades.csv (editable in any spreadsheet).
@@ -22,24 +27,32 @@ def main():
     o = sub.add_parser("open"); o.add_argument("instrument"); o.add_argument("side")
     o.add_argument("--dv01", type=float, required=True, help="risk per bp, in currency")
     o.add_argument("--thesis", default=""); o.add_argument("--level", type=float); o.add_argument("--date")
+    o.add_argument("--target", help="take-profit level in bp, or 'auto'")
+    o.add_argument("--stop", help="stop-loss level in bp, or 'auto'")
+    o.add_argument("--expires", help="close automatically on this date (YYYY-MM-DD)")
     c = sub.add_parser("close"); c.add_argument("id"); c.add_argument("--level", type=float); c.add_argument("--date")
     sub.add_parser("list")
     a = ap.parse_args()
     if a.cmd == "open" and a.instrument not in INSTRUMENTS:
         raise SystemExit(f"unknown instrument {a.instrument!r}; choose from {list(INSTRUMENTS)}")
 
-    res, _ = pm_results()
+    res, _, paths = pm_results(with_paths=True)
     if a.cmd == "open":
-        row = BK.open_trade(res, a.instrument, a.side, a.dv01, a.thesis, a.level, a.date)
+        row = BK.open_trade(res, a.instrument, a.side, a.dv01, a.thesis, a.level, a.date, a.target, a.stop, a.expires)
         r = res[a.instrument]
         print(f"opened #{row['id']}: {row['side']} {row['instrument']} DV01 {float(row['dv01']):,.0f} at "
               f"{row['entry_level_bp']} bp. Model: {r['model_side']} [{r['conviction']['tier']}, edge {r['edge']:+.2f}σ]"
               + ("" if r["model_side"] == a.side else "  <- you are overriding the model"))
-        print(f"1σ 3m risk on this trade ≈ {r['sigma_bp'] * a.dv01 / 1e3:.0f}k")
+        print(f"1σ 3m risk on this trade ≈ {r['sigma_bp'] * a.dv01 / 1e3:.0f}k"
+              + (f" · target {row['target_bp']} bp (+{abs(float(row['entry_level_bp']) - float(row['target_bp'])) * a.dv01 / 1e3:.0f}k)"
+                 if row["target_bp"] else "")
+              + (f" · stop {row['stop_bp']} bp (-{abs(float(row['entry_level_bp']) - float(row['stop_bp'])) * a.dv01 / 1e3:.0f}k)"
+                 if row["stop_bp"] else "")
+              + (f" · expires {row['expires']}" if row["expires"] else ""))
     elif a.cmd == "close":
         row = BK.close_trade(res, a.id, a.level, a.date)
         print(f"closed #{row['id']} {row['instrument']} at {row['exit_level_bp']} bp: P&L {float(row['realised_pnl']) / 1e3:+.1f}k")
-    print(BK.text(BK.mark(res)))
+    print(BK.text(BK.mark(res, paths)))
 
 
 if __name__ == "__main__":

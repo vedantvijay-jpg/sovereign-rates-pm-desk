@@ -73,10 +73,13 @@ python pm.py IT-DE                 # drill-down before you decide
 
 ```bash
 # record a call when you put it on (pass --level for your actual fill)
-python trade.py open IT-DE tightener --dv01 5000 --thesis "TARGET2 stable, carry, ECB backstop"
+python trade.py open IT-DE tightener --dv01 5000 --target 105 --stop 135 --thesis "TARGET2 stable, carry"
+python trade.py open UK-DE tightener --dv01 4000 --target auto --stop auto --expires 2027-03-31
 python trade.py list               # MTM, risk, and whether the model still agrees
 python trade.py close 1 --level 112.5
 ```
+
+**Auto-exits:** `--target` and `--stop` are levels in bp, and `auto` sets them 1σ of 3-month risk in your favour or against you. `--expires` closes the trade on a date. Every run of `run.py`, `pm.py` or `trade.py` checks the price path since entry: daily where available, monthly for the euro periphery spreads. Trades whose target, stop or expiry was hit are closed on the day it happened, even if you run the model days later. Targets fill at the target level (a resting order). Stops fill at the level actually seen that day, since gaps can make them worse.
 
 Each trade stores the model's call and conviction at entry. The dashboard's **My book** section, and `trade.py list`, then split your closed P&L into *agreed with model* and *overrode model*, so over time you can show where your judgement adds value. Your trades live in `ledger/trades.csv`, which you can edit in a spreadsheet. Standing views go in `views.toml`. Both are git-ignored, so they stay private.
 
