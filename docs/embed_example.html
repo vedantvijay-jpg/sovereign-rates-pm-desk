@@ -3,7 +3,7 @@
 <div id="doomloop-readings" style="font-family:system-ui,sans-serif;font-size:14px"></div>
 <script>
 (async () => {
-  const BASE = "https://vedantvijay-jpg.github.io/sovereign-doom-loop";
+  const BASE = "https://vedantvijay-jpg.github.io/sovereign-bond-spread-trading-pm-simulator";
   const d = await (await fetch(BASE + "/pm_sheet.json")).json();
   const rows = Object.values(d.instruments).slice(0, 6);        // already sorted by conviction
   const fmt = (x, k = 1) => (x > 0 ? "+" : "") + x.toFixed(k);
@@ -20,4 +20,4 @@
 </script>
 
 <!-- Or embed the whole dashboard: -->
-<!-- <iframe src="https://vedantvijay-jpg.github.io/sovereign-doom-loop/" style="width:100%;height:900px;border:0"></iframe> -->
+<!-- <iframe src="https://vedantvijay-jpg.github.io/sovereign-bond-spread-trading-pm-simulator/" style="width:100%;height:900px;border:0"></iframe> -->
