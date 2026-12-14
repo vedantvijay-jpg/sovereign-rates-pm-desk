@@ -1,5 +1,7 @@
 # Sovereign–Bank Doom-Loop Monitor
 
+Sovereign–bank doom-loop monitor for euro-area, UK, US and JGB bond markets. It turns 14 macro indicators into walk-forward expected values and calibrated conviction tiers, and stress-tests bank capital. It also runs lasso and factor fair-value models and a paper-trading book, published daily to Marketpad. Not investment advice.
+
 > **Not investment advice.** Model output and paper trades are for research and discussion only. Readings appear on [Marketpad](https://marketpadvv.com) under MONITOR.
 
 
