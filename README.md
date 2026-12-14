@@ -99,7 +99,7 @@ These are paper trades. For real execution you'd place orders with your broker, 
 
 * `python run.py --web` writes `site/`: a lighter dashboard (Plotly loaded from CDN), `pm_sheet.json` with the machine-readable readings, and `summary.png`. It **leaves out your views and your book**.
 * `.github/workflows/dashboard.yml` rebuilds and publishes `site/` to GitHub Pages every weekday at 06:17 UTC, and on demand from the Actions tab. One-time setup: repo **Settings → Pages → Source: GitHub Actions**.
-* On your website, either link to or iframe `https://USERNAME.github.io/REPO/`, or show live readings with the snippet in `docs/embed_example.html`, which fetches `pm_sheet.json`.
+* On your website, either link to or iframe `https://vedantvijay-jpg.github.io/sovereign-doom-loop/`, or show live readings with the snippet in `docs/embed_example.html`, which fetches `pm_sheet.json`.
 * To publish a live track record, remove `ledger/trades.csv` from `.gitignore`, commit your trades, and drop `--web`'s book exclusion in `run.py`.
 
 ## Project layout

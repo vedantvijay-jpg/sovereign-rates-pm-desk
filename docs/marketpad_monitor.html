@@ -1,6 +1,6 @@
 <!--
   Marketpad MONITOR widget: paste into the MONITOR section of marketpadvv.com.
-  Set BASE to your GitHub Pages URL (e.g. https://YOUR-USERNAME.github.io/sovereign-doom-loop).
+  BASE is your GitHub Pages URL.
   It reads pm_sheet.json, which the GitHub job republishes every weekday. Styling inherits your site's fonts and colours.
 -->
 <div id="mp-monitor" class="mp-monitor">Loading model readings&hellip;</div>
@@ -17,7 +17,7 @@
 </style>
 <script>
 (async () => {
-  const BASE = "https://YOUR-USERNAME.github.io/sovereign-doom-loop";
+  const BASE = "https://vedantvijay-jpg.github.io/sovereign-doom-loop";
   const el = document.getElementById("mp-monitor");
   try {
     const d = await (await fetch(BASE + "/pm_sheet.json", { cache: "no-store" })).json();
