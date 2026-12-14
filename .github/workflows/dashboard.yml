@@ -1,6 +1,6 @@
 # Rebuilds the model on fresh data every weekday, and on every push to main, and publishes to GitHub Pages.
 # One-time setup: repo Settings -> Pages -> Source: "GitHub Actions".
-# Private views (views.toml) and trades (ledger/trades.csv) are never published: `--web` skips them.
+# Published: model readings + your logged calls and P&L (ledger/trades.csv). Never published: views.toml (private).
 name: Publish dashboard
 
 on:
