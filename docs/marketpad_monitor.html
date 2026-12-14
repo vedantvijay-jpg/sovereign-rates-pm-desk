@@ -1,5 +1,5 @@
 <!--
-  Marketpad MONITOR widget: paste into the MONITOR section of marketpadvv.com.
+  Sovereign Rates PM Desk: Marketpad MONITOR widget. Paste into the MONITOR section of marketpadvv.com.
   BASE is your GitHub Pages URL.
   It reads pm_sheet.json, which the GitHub job republishes every weekday. Styling inherits your site's fonts and colours.
 -->
@@ -17,7 +17,7 @@
 </style>
 <script>
 (async () => {
-  const BASE = "https://vedantvijay-jpg.github.io/sovereign-bond-spread-trading-pm-simulator";
+  const BASE = "https://vedantvijay-jpg.github.io/sovereign-rates-pm-desk";
   const el = document.getElementById("mp-monitor");
   try {
     const d = await (await fetch(BASE + "/pm_sheet.json", { cache: "no-store" })).json();
@@ -53,7 +53,7 @@
           <td>${r.fair_value ? f(r.fair_value.lasso.gap, 0) : "&ndash;"}</td><td>${r.asof}</td></tr>`).join("") ||
           `<tr><td colspan="7">No model call above Noise today.</td></tr>`}</table>
       <p class="small">Euro-area spreads use monthly ECB data, so they lag by up to about six weeks. Model output, not my calls; those live in the Calls log.
-        Not investment advice. <a href="${BASE}/">Full dashboard &rarr;</a></p>`;
+        Not investment advice. <a href="${BASE}/">Sovereign Rates PM Desk: full dashboard &rarr;</a></p>`;
   } catch (e) {
     el.innerHTML = `<p class="small">Model readings are temporarily unavailable. <a href="${BASE}/">Open the dashboard &rarr;</a></p>`;
   }

@@ -362,7 +362,7 @@ def build_html(ctx: dict, plotly_cdn: bool = False) -> str:
     asof = datetime.now().strftime("%d %b %Y")
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sovereign–Bank Doom-Loop Monitor</title>
+<title>Sovereign Rates PM Desk</title>
 {f'<script src="https://cdn.plot.ly/plotly-{get_plotlyjs_version()}.min.js" charset="utf-8"></script>' if plotly_cdn else '<script>' + get_plotlyjs() + '</script>'}
 <style>
 :root{{--ink:{C.INK};--ink2:{C.INK2};--grid:{C.GRID};--plane:#f9f9f9;--surface:#fff}}
@@ -392,7 +392,8 @@ td{{border-bottom:1px solid var(--grid);padding:5px 8px}} table.num td{{font-var
 .blend{{display:grid;gap:8px;margin:4px 0 8px;font-size:13px}} .blend input[type=number]{{width:90px;margin-left:6px}}
 .blend input[type=range]{{width:220px;vertical-align:middle}} select{{font:inherit;padding:3px 6px}} code{{background:#f1f1f1;padding:1px 4px;border-radius:4px}}
 </style></head><body>
-<header><h1>Sovereign–Bank Doom-Loop Monitor</h1>
+<header><h1>Sovereign Rates PM Desk</h1>
+<div class="sub" style="font-size:14px;color:var(--ink)">Model signals, discretionary calls, live P&amp;L across euro-area, UK, US and Japanese government bonds</div>
 <div class="sub">Italy · France · United Kingdom · United States · Japan, benchmarked to the German Bund · data as of {asof} ·
 sources: ECB, Eurostat, Bundesbank, Bank of England, US Treasury, Japan MoF, OECD, Economic Policy Uncertainty, Yahoo Finance-derived indicators</div>
 <div class="sub"><b>Not investment advice.</b> Model output and paper trades for research and discussion only.</div></header>

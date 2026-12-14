@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sovereign-bank doom-loop monitor: end-to-end run.
+"""Sovereign Rates PM Desk: end-to-end run (data, doom-loop monitor, models, PM sheet, book, dashboard).
 
     python run.py                         # use cached data (<12h old) or download
     python run.py --refresh               # force re-download of all sources

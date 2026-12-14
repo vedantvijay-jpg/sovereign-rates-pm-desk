@@ -1,15 +1,15 @@
-# Sovereign–Bank Doom-Loop Monitor
+# Sovereign Rates PM Desk
 
-Sovereign–bank doom-loop monitor for euro-area, UK, US and JGB bond markets. It turns 14 macro indicators into walk-forward expected values and calibrated conviction tiers, and stress-tests bank capital. It also runs lasso and factor fair-value models and a paper-trading book, published daily to Marketpad. Not investment advice.
+*Model signals, discretionary calls, live P&L across euro-area, UK, US and Japanese government bonds.*
 
-> **Not investment advice.** Model output and paper trades are for research and discussion only. Readings appear on [Marketpad](https://marketpadvv.com) under MONITOR.
+> **Not investment advice.** Model output and paper trades are for research and discussion only. Live dashboard: [vedantvijay-jpg.github.io/sovereign-rates-pm-desk](https://vedantvijay-jpg.github.io/sovereign-rates-pm-desk/) · Calls and readings on [Marketpad](https://marketpadvv.com).
 
+A simulated portfolio-manager desk for sovereign rates. **14 indicators** (trend, value, carry, fair value, TARGET2 flows, policy pricing, bank stress and more) are turned into walk-forward expected values, risk-calibrated odds and **conviction tiers**, which are validated on a 2019–26 holdout. The PM then makes **discretionary calls**, recording the model's reason separately from their own. The calls run through a trade blotter with targets, stops and **live P&L**. The desk is built around:
 
-A dashboard that tracks 10Y sovereign spreads against bank-stress indicators for **Italy, France, the UK, the US and Japan** (benchmarked to the German Bund) and flags sovereign–bank doom loops. It also:
-
-* models how a shock moves through to bank balance sheets, using VAR dynamics estimated on the 2008-13 Eurozone crisis
-* stress-tests spreads against changes in vital economic data (policy rate, inflation, unemployment, debt/GDP, growth)
-* runs a paper-trading layer that backtests and books spread-widening and spread-tightening signals.
+* a **sovereign–bank doom-loop monitor**: spreads versus bank stress, with flags for when the two reinforce each other
+* **shock transmission** to bank balance sheets (a VAR estimated on the 2008–13 euro crisis, with CET1 stress)
+* **macro stress tests** and **lasso and factor-model fair values** for 17 spreads, yields and curves
+* a **paper-trading layer**: signal backtests, and a public call log with attribution of model versus discretion.
 
 **pandas** loads, aligns and resamples the data: `read_csv`, `reindex`, `resample`, `ffill` and time interpolation into monthly and daily DataFrames. **numpy** does the models and arithmetic: rolling statistics, the doom-loop score, the VAR and bootstrap, the regressions and the backtest. The hand-off is `data.Panel`, a thin DataFrame wrapper whose `P[col]` returns a float64 array. Charts use Plotly (interactive) and matplotlib (static).
 
@@ -101,7 +101,7 @@ These are paper trades. For real execution you'd place orders with your broker, 
 
 * `python run.py --web` writes `site/`: a lighter dashboard (Plotly loaded from CDN), `pm_sheet.json` with the machine-readable readings, and `summary.png`. It **leaves out your views and your book**.
 * `.github/workflows/dashboard.yml` rebuilds and publishes `site/` to GitHub Pages every weekday at 06:17 UTC, and on demand from the Actions tab. One-time setup: repo **Settings → Pages → Source: GitHub Actions**.
-* On your website, either link to or iframe `https://vedantvijay-jpg.github.io/sovereign-bond-spread-trading-pm-simulator/`, or show live readings with the snippet in `docs/embed_example.html`, which fetches `pm_sheet.json`.
+* On your website, either link to or iframe `https://vedantvijay-jpg.github.io/sovereign-rates-pm-desk/`, or show live readings with the snippet in `docs/embed_example.html`, which fetches `pm_sheet.json`.
 * To publish a live track record, remove `ledger/trades.csv` from `.gitignore`, commit your trades, and drop `--web`'s book exclusion in `run.py`.
 
 ## Project layout
