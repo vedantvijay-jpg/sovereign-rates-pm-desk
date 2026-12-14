@@ -305,8 +305,17 @@ def _stress_map(name: str, r: dict, rows: list) -> float | None:
 
 
 def analyse_all(ind: dict, dates: np.ndarray, stress_rows: list | None = None):
+    from . import conviction as CV
     pm = PooledModel.fit(ind)
     res = {n: analyse(n, d, pm, dates, stress_rows) for n, d in ind.items()}
+    series = CV.signal_series(pm, ind, H)
+    cal = CV.calibrate(series, dates)
+    for n in res:
+        res[n]["conviction"] = CV.today(n, res[n]["edge"], series, cal)
+    res = dict(sorted(res.items(), key=lambda kv: -np.nan_to_num(kv[1]["conviction"]["pctl"])))
     meta = {"league": pm.league, "risk_ic": pm.risk_ic,
-            "risk_beta": {"intercept": pm.risk_beta[0], "doom_loop": pm.risk_beta[1], "bond_vol": pm.risk_beta[2]}}
+            "risk_beta": {"intercept": pm.risk_beta[0], "doom_loop": pm.risk_beta[1], "bond_vol": pm.risk_beta[2]},
+            "calibration": {"table": cal["table"], "since": cal["since"], "n_signals": cal["n_signals"],
+                            "tiers": CV.TIERS,
+                            "edge_quantiles": np.quantile(cal["sorted_abs_edge"], np.linspace(0, 1, 201)).tolist()}}
     return res, meta

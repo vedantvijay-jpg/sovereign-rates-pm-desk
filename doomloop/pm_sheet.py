@@ -38,6 +38,18 @@ def load_views(path: Path = ROOT / "views.toml") -> dict:
     return v
 
 
+def edge_pctl(edge: float, meta: dict) -> float:
+    q = np.array(meta["calibration"]["edge_quantiles"])
+    return float(np.interp(abs(edge), q, np.linspace(0, 100, len(q))))
+
+
+def conviction_of(edge: float, meta: dict) -> dict:
+    from .conviction import tier
+    p = edge_pctl(edge, meta); t = tier(p)
+    row = next((r for r in meta["calibration"]["table"] if r["tier"] == t), {})
+    return {"pctl": p, "tier": t, "exp_hit": row.get("hit"), "exp_pnl_sigma": row.get("avg_pnl_sigma")}
+
+
 def blend(r: dict, view_bp: float | None, weight: float) -> dict:
     """Blend the PM's expected move with the model composite and recompute odds/P&L/size."""
     w = float(np.clip(weight, 0, 1)) if view_bp is not None else 0.0
@@ -54,11 +66,14 @@ def blend(r: dict, view_bp: float | None, weight: float) -> dict:
 
 
 def reliability(ic: float, t: float) -> str:
+    """Industry-calibrated: in macro, an out-of-sample IC of 0.05-0.10 is a useful signal."""
     if ic is None or np.isnan(ic):
         return "n/a"
-    if ic > 0 and abs(t) >= 2:
-        return "Significant"
+    if ic >= 0.10 and t is not None and abs(t) >= 2:
+        return "Strong"
     if ic >= 0.05:
+        return "Moderate"
+    if ic >= 0.02:
         return "Weak"
     return "No edge"
 
@@ -104,6 +119,11 @@ def to_json(res: dict, views: dict, meta: dict) -> str:
                               "instruments": res, "views": views, "meta": meta}))
 
 
+def ordinal(p) -> str:
+    n = int(round(p)); suf = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suf}"
+
+
 def _f(x, fmt):
     return fmt.format(x) if x is not None and not (isinstance(x, float) and np.isnan(x)) else "–"
 
@@ -121,17 +141,26 @@ def text_report(res: dict, views: dict, meta: dict, focus: str | None = None) ->
     b = meta["risk_beta"]
     L.append(f"Risk model: |3m move|/σ = {b['intercept']:.2f} + {b['doom_loop']:+.2f}·doom + {b['bond_vol']:+.2f}·bond-vol"
              f"   (walk-forward IC vs realised |move| {meta['risk_ic']:+.2f})\n")
-    hdr = (f"{'Instrument':11s} {'Level':>7s} {'EV':>6s} {'σ':>5s} {'Regime':>7s} {'Carry':>6s} {'P(fall)':>7s} "
-           f"{'EV P&L':>8s} {'Edge':>5s}  {'Model call':10s} {'Comp IC':>8s}  {'Quality':11s} {'Your view':>9s} {'Blended':>8s}")
+    cal = meta["calibration"]
+    L.append(f"CONVICTION = how strong today's edge (EV incl. carry / σ) is vs all {cal['n_signals']:,} past signals "
+             f"(walk-forward, since {cal['since']}), and how signals that strong performed over the next 3m:")
+    for r in cal["table"]:
+        L.append(f"  {r['tier']:7s} pctl {r['pctl_range']:>7s}   n={r['n']:5d}   hit {r['hit']:4.0f}%   "
+                 f"avg P&L {r['avg_pnl_sigma']:+.3f}σ   IR/trade {r['ir_per_trade']:+.3f}")
+    L.append("")
+    hdr = (f"{'Instrument':11s} {'Conviction':>16s} {'Level':>7s} {'EV':>6s} {'σ':>5s} {'Regime':>7s} {'Carry':>6s} {'P(fall)':>7s} "
+           f"{'EV P&L':>8s} {'Edge':>5s}  {'Model call':10s} {'Comp IC':>8s}  {'Quality':9s} {'Your view':>9s} {'Blended':>16s}")
     L += [hdr, "-" * len(hdr)]
     for n, r in res.items():
         v = views.get(n, {}); bl = blend(r, v.get("expected_bp"), v.get("weight", 0.5))
-        L.append(f"{n:11s} {r['level_bp']:7.1f} {r['ev_bp']:+6.1f} {r['sigma_bp']:5.1f} {r['regime_mult']:6.2f}× "
+        cv = r["conviction"]
+        bcv = conviction_of(bl["edge"], meta) if "expected_bp" in v else None
+        L.append(f"{n:11s} {cv['tier']:>7s} ({ordinal(cv['pctl']):>5s}) {r['level_bp']:7.1f} {r['ev_bp']:+6.1f} {r['sigma_bp']:5.1f} {r['regime_mult']:6.2f}× "
                  f"{r['carry_eq_bp']:+6.1f} {r['p_fall']:6.0f}% {r['ev_pnl'] / 1e3:+7.0f}k {r['edge']:+5.2f}  "
                  f"{r['model_side']:10s} {_f(r['composite_ic'], '{:+8.2f}')}  "
-                 f"{reliability(r['composite_ic'], r['composite_ic_t']):11s} "
+                 f"{reliability(r['composite_ic'], r['composite_ic_t']):9s} "
                  f"{(f'{v['expected_bp']:+.0f}bp' if 'expected_bp' in v else '–'):>9s} "
-                 f"{(f'{bl['ev_bp']:+.1f}' if 'expected_bp' in v else '–'):>8s}")
+                 f"{(f'{bl['side']} {bcv['tier']}' if bcv else '–'):>16s}")
     for n in ([focus] if focus else []):
         r = res[n]
         pp = r["policy_pricing_bp"]
@@ -141,6 +170,11 @@ def text_report(res: dict, views: dict, meta: dict, focus: str | None = None) ->
                      f"({'hikes' if pp > 0 else 'cuts'} priced).")
         L.append(f"σ(3m): base {r['sigma_base_bp']:.1f} bp -> calibrated {r['sigma_bp']:.1f} bp "
                  f"(risk regime {r['regime_mult']:.2f}× normal)")
+        cv = r["conviction"]
+        L.append(f"CONVICTION: {cv['tier']} — {r['model_side']} edge {abs(r['edge']):.2f}σ is stronger than {cv['pctl']:.0f}% of all past "
+                 f"signals; signals in this tier hit {cv['exp_hit']:.0f}% with avg {cv['exp_pnl_sigma']:+.2f}σ. "
+                 f"Indicator agreement {_f(cv['agreement'], '{:.0%}')} (context only)."
+                 + (f" This instrument's own Medium+ calls: {cv['own_hit']:.0f}% hit (n={cv['own_n']})." if cv['own_n'] else ""))
         L.append(f"{'Indicator':42s} {'Role':9s} {'Reading':>9s} {'Pctl':>5s} {'EV bp':>7s} {'IC':>6s} {'t':>5s} "
                  f"{'Hit%':>5s} {'Wt':>5s}  Same-quintile history")
         for d in r["indicators"]:
@@ -158,6 +192,11 @@ def text_report(res: dict, views: dict, meta: dict, focus: str | None = None) ->
         L.append("\nClosest historical analogues (indicator profile) and what followed over 3m:")
         L.append("  " + "  ".join(f"{a['date']} ({a['fwd_bp']:+.0f}bp)" for a in r["analogues"]))
         bl = blend(r, views.get(n, {}).get("expected_bp"), views.get(n, {}).get("weight", 0.5))
+        if n in views:
+            bc = conviction_of(bl["edge"], meta)
+            L.append(f"With your view blended in: {bl['side']}, edge {abs(bl['edge']):.2f}σ would rank {bc['tier']} "
+                     f"({ordinal(bc['pctl'])} pctl of model signals). That tier's track record belongs to the model's own "
+                     f"signals, not your calls; ledger/pm_calls.jsonl builds your own record.")
         L.append(f"\nSizing: full-risk DV01 {r['full_risk_dv01']:,.0f}/bp; model-scaled {r['model_dv01']:,.0f}/bp "
                  f"({r['model_side']}). With your view: {bl['side']} {bl['dv01']:,.0f}/bp "
                  f"(≈{bl['notional'] / 1e6:.0f}m notional), EV {bl['ev_pnl'] / 1e3:+.0f}k, P(fall) {bl['p_fall']:.0f}%.")
@@ -199,15 +238,19 @@ def html_section(res: dict, views: dict, meta: dict, heat_html: str = "") -> str
     for n, r in res.items():
         v = views.get(n, {}); b = blend(r, v.get("expected_bp"), v.get("weight", 0.5))
         rel = reliability(r["composite_ic"], r["composite_ic_t"])
+        cv = r["conviction"]
+        bcv = conviction_of(b["edge"], meta) if "expected_bp" in v else None
         rows.append(
-            f"<tr data-inst='{html.escape(n)}' class='pick'><td><b>{html.escape(n)}</b></td><td>{r['level_bp']:.1f}</td>"
+            f"<tr data-inst='{html.escape(n)}' class='pick'><td><b>{html.escape(n)}</b></td>"
+            f"<td><span class='cv cv-{cv['tier'].lower()}'>{cv['tier']}</span> <span class='se'>{ordinal(cv['pctl'])} pctl</span></td>"
+            f"<td>{_f(cv['exp_hit'], '{:.0f}%')} / {_f(cv['exp_pnl_sigma'], '{:+.2f}σ')}</td><td>{r['level_bp']:.1f}</td>"
             f"<td>{r['ev_bp']:+.1f}</td><td>{r['sigma_bp']:.1f}</td><td>{r['regime_mult']:.2f}×</td><td>{r['carry_eq_bp']:+.1f}</td>"
             f"<td>{r['p_fall']:.0f}%</td><td>{r['ev_pnl'] / 1e3:+.0f}k</td><td>{r['edge']:+.2f}</td>"
             f"<td>{r['model_side']}</td><td>{_f(r['composite_ic'], '{:+.2f}')} <span class='se'>(t {_f(r['composite_ic_t'], '{:+.1f}')})</span></td>"
             f"<td><span class='rel rel-{rel.split()[0].lower()}'>{rel}</span></td>"
             f"<td>{(f'{v['expected_bp']:+.0f} bp @ {b['weight']:.0%}' if 'expected_bp' in v else '–')}</td>"
-            f"<td>{(f'<b>{b['side']}</b> {b['ev_pnl'] / 1e3:+.0f}k' if 'expected_bp' in v else '–')}</td></tr>")
-    board = ("<table class='num'><thead><tr><th>Instrument</th><th>Level (bp)</th><th>Model EV 3m (bp)</th><th>σ 3m (bp)</th>"
+            f"<td>{(f'<b>{b['side']}</b> {b['ev_pnl'] / 1e3:+.0f}k · <span class=\'cv cv-{bcv['tier'].lower()}\'>{bcv['tier']}</span>' if bcv else '–')}</td></tr>")
+    board = ("<table class='num'><thead><tr><th>Instrument</th><th>Conviction</th><th>Tier track record (hit / avg)</th><th>Level (bp)</th><th>Model EV 3m (bp)</th><th>σ 3m (bp)</th>"
              "<th>Risk regime</th><th>Carry 3m (bp eq.)</th><th>P(level falls)</th><th>EV P&L / 10m</th><th>Edge (EV/σ)</th>"
              "<th>Model call</th><th>Composite OOS IC</th><th>Signal quality</th><th>Your view</th><th>Blended call</th></tr></thead>"
              f"<tbody>{''.join(rows)}</tbody></table>")
@@ -224,8 +267,19 @@ def html_section(res: dict, views: dict, meta: dict, heat_html: str = "") -> str
               f"realised move size is {meta['risk_ic']:+.2f}. The intercept is above the normal-distribution 0.80 because 3-month moves are "
               f"fatter than √time scaling implies, so σ is calibrated up even in calm regimes. "
               f"The t-stats treat instruments as independent. Many are correlated (IT-DE, FR-DE, FR-IT), so they overstate significance somewhat.</p>")
+    cal = meta["calibration"]
+    crows = "".join(f"<tr><td><span class='cv cv-{r['tier'].lower()}'>{r['tier']}</span></td><td>{r['pctl_range']}</td>"
+                    f"<td>{r['n']:,}</td><td>{_f(r['hit'], '{:.0f}%')}</td><td>{_f(r['avg_pnl_sigma'], '{:+.3f}σ')}</td>"
+                    f"<td>{_f(r['ir_per_trade'], '{:+.3f}')}</td></tr>" for r in cal["table"])
+    calib = (f"<b class='h3'>How conviction is defined, and whether it has worked</b>"
+             f"<table class='num'><thead><tr><th>Tier</th><th>Strength percentile</th><th>Past signals</th><th>Hit rate</th>"
+             f"<th>Avg P&L / trade</th><th>IR / trade</th></tr></thead><tbody>{crows}</tbody></table>"
+             f"<p class='note'>Strength = today's edge (EV incl. carry ÷ σ) ranked against all {cal['n_signals']:,} signals the model has produced "
+             f"since {cal['since']}, walk-forward, so each past signal was ranked only against what came before it. The hit rate and P&L are what those signals "
+             f"actually earned over the next 3 months. Indicator agreement was tested and did not separate winners from losers, so it is shown for context only. "
+             f"Signal-quality labels are calibrated to macro norms: an out-of-sample IC of 0.05–0.10 is a useful edge.</p>")
     data = to_json(res, views, meta).replace("</", "<\\/")
-    return (SECTION.replace("{{BOARD}}", board).replace("{{LEAGUE}}", league).replace("{{DATA}}", data)
+    return (SECTION.replace("{{BOARD}}", board).replace("{{LEAGUE}}", league).replace("{{CALIB}}", calib).replace("{{DATA}}", data)
             .replace("{{HEAT}}", heat_html)
             .replace("{{OPTIONS}}", "".join(f"<option>{html.escape(n)}</option>" for n in res)))
 
@@ -236,6 +290,7 @@ SECTION = r"""
 It turns today's reading into an expected 3-month move. The composite weights indicators by their <i>past</i> pooled IC. <b>Risk:</b> the doom loop and bond vol don't predict direction, but they do predict how big moves get.
 They scale σ, which drives the odds, the scenario bands and the size. The <b>OOS IC</b> is the rank correlation between forecasts made at the time and what actually happened, and |t| ≥ 2 counts as significant. EV P&L is for the side that profits when the level falls (tightener / receiver / flattener) and includes carry. The model is evidence for your call, not the call itself. Click a row to drill down.</p>
 <div class="card">{{BOARD}}</div>
+<div class="card">{{CALIB}}</div>
 <div class="grid2"><div class="card">{{LEAGUE}}</div><div class="card">{{HEAT}}<p class="note">Walk-forward IC by instrument and indicator. * = |t| ≥ 2. Negative values mean the historical relationship has flipped out of sample, so the composite ignores that indicator for that instrument.
 ⓡ = risk indicator: its IC is measured against the size of the move, not its direction.</p></div></div>
 <div class="card">
@@ -267,12 +322,21 @@ const $ = id => document.getElementById(id);
 const fmt = (x,d=1,s=false) => (x===null||x===undefined||Number.isNaN(x)) ? "–" : (s&&x>0?"+":"")+x.toFixed(d);
 const phi = z => 0.5*(1+erf(z/Math.SQRT2));
 function erf(x){const t=1/(1+0.3275911*Math.abs(x));const y=1-(((((1.061405429*t-1.453152027)*t)+1.421413741)*t-0.284496736)*t+0.254829592)*t*Math.exp(-x*x);return x>=0?y:-y;}
-const rel = (ic,t) => ic===null?"n/a":(ic>0&&Math.abs(t)>=2?"Significant":(ic>=0.05?"Weak":"No edge"));
+const rel = (ic,t) => ic===null?"n/a":(ic>=0.10&&Math.abs(t)>=2?"Strong":(ic>=0.05?"Moderate":(ic>=0.02?"Weak":"No edge")));
+const CAL = DATA.meta.calibration;
+function conv(edge){
+  const q = CAL.edge_quantiles, a = Math.abs(edge); let p = 100;
+  for (let i = 1; i < q.length; i++) if (a <= q[i]) { const f = q[i]>q[i-1] ? (a-q[i-1])/(q[i]-q[i-1]) : 0; p = 100*(i-1+f)/(q.length-1); break; }
+  const t = p>=90?"High":p>=80?"Medium":p>=60?"Low":"Noise";
+  const row = CAL.table.find(r => r.tier === t) || {};
+  return {p, t, hit: row.hit, pnl: row.avg_pnl_sigma};
+}
 function render(n){
   const r = R[n]; const v = V[n] || {};
   $("pm-inst").value = n;
   const pp = r.policy_pricing_bp;
-  $("pm-head").innerHTML = `<b>${n}</b> · level ${fmt(r.level_bp)} bp (${r.asof}) · σ<sub>3m</sub> ${fmt(r.sigma_bp)} bp (risk regime ${fmt(r.regime_mult,2)}×) · carry ${fmt(r.carry_bp_yr,0)} bp/yr`
+  const cv = r.conviction;
+  $("pm-head").innerHTML = `<span class="cv cv-${cv.tier.toLowerCase()}">${cv.tier} conviction</span> <b>${n}</b> · ${r.model_side} · level ${fmt(r.level_bp)} bp (${r.asof}) · σ<sub>3m</sub> ${fmt(r.sigma_bp)} bp (risk regime ${fmt(r.regime_mult,2)}×) · carry ${fmt(r.carry_bp_yr,0)} bp/yr`
     + (pp===null ? "" : ` · market prices <b>${fmt(pp,0,true)} bp</b> of ${pp>0?"hikes":"cuts"} vs policy`);
   let h = "<table class='num'><thead><tr><th>Indicator</th><th>Reading</th><th>Pctl</th><th>EV (bp)</th><th>OOS IC</th><th>Hit</th><th>Wt</th><th>Same-quintile history</th><th>Quality</th></tr></thead><tbody>";
   for (const d of r.indicators){
@@ -315,6 +379,7 @@ function blend(){
     <tr><td>Model composite EV</td><td>${fmt(r.ev_bp,1,true)} bp → ${r.model_side}, EV ${fmt(r.ev_pnl/1e3,0,true)}k</td></tr>
     <tr><td><b>Blended EV</b></td><td><b>${fmt(ev,1,true)} bp</b> (P(level falls) ${fmt(pf,0)}%)</td></tr>
     <tr><td><b>Trade</b></td><td><b>${side}</b>, edge ${fmt(Math.abs(edge),2)}σ, P(profit) ${fmt(pWin,0)}%</td></tr>
+    <tr><td><b>Conviction</b></td><td>${(c => `<span class="cv cv-${c.t.toLowerCase()}">${c.t}</span> stronger than ${fmt(c.p,0)}% of past model signals. Model signals this strong hit ${fmt(c.hit,0)}%, avg ${fmt(c.pnl,2,true)}σ${$("pm-w").value>0?" (that record is the model's, not your view's)":""}`)(conv(edge))}</td></tr>
     <tr><td>Expected P&L (3m, incl. carry)</td><td>${fmt(Math.abs(total)*r.dv01_per_10m/1e3,0)}k per 10m · ${fmt(Math.abs(total)*dv01/1e3,0)}k at suggested size</td></tr>
     <tr><td>Suggested size</td><td>DV01 ${Math.round(dv01).toLocaleString()}/bp (≈${fmt(dv01/(r.duration*1e-4)/1e6,0)}m notional); full risk budget = ${Math.round(full).toLocaleString()}/bp</td></tr>
     <tr><td>1σ / 10% tail loss</td><td>${fmt(r.sigma_bp*dv01/1e3,0)}k / ${fmt(1.2816*r.sigma_bp*dv01/1e3,0)}k</td></tr></tbody></table>`;

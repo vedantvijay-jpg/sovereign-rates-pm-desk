@@ -1,0 +1,95 @@
+"""Conviction: how strong is today's call relative to every call the model has made,
+and how did calls that strong actually perform?
+
+Signal  edge = (EV + carry, from the side the model picks) / sigma_adj, in sigma units.
+Strength      walk-forward percentile of |edge| against ALL earlier signals pooled across
+              instruments: "stronger than X% of everything the model has ever said".
+Tiers         High >= 90th pctl, Medium 80-90, Low 60-80, Noise < 60.
+Track record  for each tier: hit rate and average P&L (sigma units) of the signals that
+              were in that tier AT THE TIME (walk-forward), over the next 3 months.
+
+Indicator agreement was tested as a second criterion and did not separate winners
+from losers, so it is reported for context only and does not affect the tier.
+"""
+from __future__ import annotations
+
+import bisect
+
+import numpy as np
+
+from .indicators import DIRECTIONAL, INSTRUMENTS
+
+TIERS = [(90, "High"), (80, "Medium"), (60, "Low"), (0, "Noise")]
+MIN_HISTORY = 200   # pooled signals needed before percentiles are meaningful
+
+
+def tier(pct: float) -> str:
+    if pct is None or np.isnan(pct):
+        return "n/a"
+    return next(lbl for th, lbl in TIERS if pct >= th)
+
+
+def signal_series(pm, ind: dict, h: int) -> dict:
+    """Walk-forward edge, side, realised P&L (sigma units) and agreement per instrument."""
+    out = {}
+    for name in pm.names:
+        inst = INSTRUMENTS[name]; d = ind[name]
+        sig = pm.sig[name] * pm.risk_mult[name]
+        carry = np.nan_to_num(d["carry"]) * h / 12 / inst.duration   # bp of level over h
+        with np.errstate(all="ignore"):
+            edge = (-pm.comp[name] + carry) / sig
+            side = np.sign(edge)
+            pnl = side * (-pm.fwd[name] + carry) / sig
+        P = np.vstack([pm.pred[name][k] for k in DIRECTIONAL])
+        W = np.vstack([np.clip(np.nan_to_num(pm.weight[k]), 0, None) for k in DIRECTIONAL])
+        W = np.where(np.isnan(P), 0, W)
+        votes = (np.sign(-np.nan_to_num(P)) == side).astype(float)
+        with np.errstate(all="ignore"):
+            agree = (W * votes).sum(0) / W.sum(0)
+        out[name] = {"edge": edge, "pnl": pnl, "agree": agree}
+    return out
+
+
+def calibrate(series: dict, dates: np.ndarray) -> dict:
+    """Walk-forward percentile of every historical signal, then performance by tier."""
+    rows = []
+    for name, s in series.items():
+        for t in np.flatnonzero(~np.isnan(s["edge"])):
+            rows.append((int(t), name, abs(float(s["edge"][t])), float(s["pnl"][t])))
+    rows.sort()
+    hist, scored, i = [], [], 0
+    while i < len(rows):                       # signals in the same month see only earlier months
+        t = rows[i][0]; j = i
+        while j < len(rows) and rows[j][0] == t: j += 1
+        for _, name, ae, p in rows[i:j]:
+            pct = bisect.bisect_left(hist, ae) / len(hist) * 100 if len(hist) >= MIN_HISTORY else np.nan
+            scored.append((t, name, ae, p, pct))
+        for _, _, ae, _ in rows[i:j]:
+            bisect.insort(hist, ae)
+        i = j
+    done = [r for r in scored if not np.isnan(r[3]) and not np.isnan(r[4])]
+    pn = np.array([r[3] for r in done]); pc = np.array([r[4] for r in done])
+    table = []
+    for k, (th, lbl) in enumerate(TIERS):
+        hi = TIERS[k - 1][0] if k else 101
+        m = (pc >= th) & (pc < hi)
+        table.append({"tier": lbl, "pctl_range": f"{th}–{min(hi, 100)}", "n": int(m.sum()),
+                      "hit": float(np.mean(pn[m] > 0) * 100) if m.any() else np.nan,
+                      "avg_pnl_sigma": float(pn[m].mean()) if m.any() else np.nan,
+                      "ir_per_trade": float(pn[m].mean() / pn[m].std()) if m.sum() > 2 else np.nan})
+    first = str(dates[done[0][0]])[:7] if done else None
+    return {"table": table, "sorted_abs_edge": np.array(hist), "since": first, "n_signals": len(done),
+            "by_inst": {n: [(r[4], r[3]) for r in done if r[1] == n] for n in series}}
+
+
+def today(name: str, edge_now: float, series: dict, cal: dict) -> dict:
+    """Conviction for today's call (edge_now from the live sheet, incl. PM blend if any)."""
+    h = cal["sorted_abs_edge"]
+    pct = float(bisect.bisect_left(h, abs(edge_now)) / len(h) * 100) if len(h) else np.nan
+    tr = tier(pct)
+    row = next((r for r in cal["table"] if r["tier"] == tr), {})
+    s = series[name]; t = int(np.flatnonzero(~np.isnan(s["edge"]))[-1])
+    own = [p for q, p in cal["by_inst"][name] if q >= 80]   # this instrument's past Medium+ calls
+    return {"pctl": pct, "tier": tr, "exp_hit": row.get("hit"), "exp_pnl_sigma": row.get("avg_pnl_sigma"),
+            "agreement": float(s["agree"][t]) if not np.isnan(s["agree"][t]) else None,
+            "own_n": len(own), "own_hit": float(np.mean(np.array(own) > 0) * 100) if own else None}

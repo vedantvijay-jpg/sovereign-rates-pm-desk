@@ -386,7 +386,8 @@ td{{border-bottom:1px solid var(--grid);padding:5px 8px}} table.num td{{font-var
 .note{{font-size:12px;color:var(--ink2)}}
 .h3{{display:block;font-size:13px;margin:10px 0 4px}} tr.pick{{cursor:pointer}} tr.pick:hover td{{background:#f4f8fe}}
 .rel{{white-space:nowrap;font-size:11.5px;border-radius:999px;padding:1px 8px;border:1px solid rgba(11,11,11,.12)}}
-.rel-significant{{background:#e3f0fd}} .rel-weak{{background:#f6f6f6}} .rel-no{{color:var(--ink2)}}
+.rel-strong{{background:#cce3fd}} .rel-moderate{{background:#e8f1fc}} .rel-weak{{background:#f6f6f6}} .rel-no{{color:var(--ink2)}}
+.cv{{white-space:nowrap;font-size:11.5px;font-weight:600;border-radius:4px;padding:1px 7px}} .cv-high{{background:#1b64be;color:#fff}} .cv-medium{{background:#6aabf1;color:#0b0b0b}} .cv-low{{background:#cce3fd;color:#0b0b0b}} .cv-noise{{background:#efefef;color:#666}}
 .blend{{display:grid;gap:8px;margin:4px 0 8px;font-size:13px}} .blend input[type=number]{{width:90px;margin-left:6px}}
 .blend input[type=range]{{width:220px;vertical-align:middle}} select{{font:inherit;padding:3px 6px}} code{{background:#f1f1f1;padding:1px 4px;border-radius:4px}}
 </style></head><body>

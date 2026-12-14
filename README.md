@@ -46,7 +46,18 @@ python pm.py IT-DE --view -15 --weight 0.7 # drill-down with your call blended i
 
 Each run logs model-vs-your-call snapshots to `ledger/pm_calls.jsonl`, so your calls can later be scored against the model. Exports: `output/pm_sheet.json` and `output/pm_sheet.csv`.
 
-**Read the signal quality column.** Even the best directional signals are modest (IC about 0.1), so treat the EVs as evidence for your call, not as the call. The t-stats treat instruments as independent, so correlated spreads overstate them somewhat.
+**Conviction tiers.** Today's edge (EV including carry, divided by σ) is ranked against every signal the model has produced. Each past signal was ranked walk-forward, against only what came before it.
+
+| Tier | Percentile | Historical hit rate | Avg P&L per trade |
+|---|---|---|---|
+| High | ≥ 90 | ~59% | ~+0.14σ |
+| Medium | 80–90 | ~61% | ~+0.08σ |
+| Low | 60–80 | ~56% | ~+0.07σ |
+| Noise | < 60 | ~52% | ~+0.04σ |
+
+The figures are recomputed every run. Indicator agreement was tested as a second criterion and didn't help, so it's shown for context only. When your view is blended in, its tier shows how strong the blended call is, but the track record belongs to the model. `ledger/pm_calls.jsonl` builds your own.
+
+**Read the signal quality column.** Labels are calibrated to macro norms: Strong means IC ≥ 0.10 and significant, Moderate ≥ 0.05, Weak ≥ 0.02. Even the best directional signals are modest (IC about 0.1), so treat the EVs as evidence for your call, not as the call. The t-stats treat instruments as independent, so correlated spreads overstate them somewhat.
 
 ## Project layout
 
