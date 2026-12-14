@@ -116,6 +116,7 @@ def main():
     M, D = load(refresh=a.refresh)
     S = A.spreads(M)
     print("2/6 doom-loop monitor")
+    T.calibrate_bank_book(M)
     mon = A.monitor_all(M)
     print("3/6 shock transmission (VAR + bootstrap)")
     trans = {c: T.fit_transmission(M, c) for c in C.COUNTRIES}

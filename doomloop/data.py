@@ -112,6 +112,26 @@ def _get(url: str, retries: int = 3) -> str:
     raise RuntimeError(f"failed to fetch {url}: {err}")
 
 
+def _get_bytes(url: str, retries: int = 3) -> bytes:
+    """Binary download (xlsx) with the same cache policy as _get."""
+    RAW.mkdir(parents=True, exist_ok=True)
+    f = RAW / (hashlib.md5(url.encode()).hexdigest() + ".bin")
+    if f.exists() and time.time() - f.stat().st_mtime < CACHE_HOURS * 3600:
+        return f.read_bytes()
+    err = None
+    for i in range(retries):
+        try:
+            r = requests.get(url, headers=UA, timeout=(10, 90)); r.raise_for_status()
+            if r.content[:2] != b"PK":
+                raise RuntimeError("not an xlsx file")
+            f.write_bytes(r.content); return r.content
+        except Exception as e:
+            err = e; time.sleep(2 ** i)
+    if f.exists():
+        print(f"  ! using stale cache for {url[:80]} ({err})"); return f.read_bytes()
+    raise RuntimeError(f"failed to fetch {url}: {err}")
+
+
 # ============================================================== parsers -> pd.Series
 def _clean(s: pd.Series, name: str) -> pd.Series:
     s = pd.to_numeric(s, errors="coerce").dropna()
@@ -212,6 +232,20 @@ def hicp(c: str, key: str) -> pd.Series:
         return old
 
 
+def epu() -> dict[str, pd.Series]:
+    """Economic Policy Uncertainty indices by country (monthly, news-based)."""
+    books = {}
+    out = {}
+    for c, (book, col) in C.EPU.items():
+        if book not in books:
+            df = pd.read_excel(io.BytesIO(_get_bytes(C.EPU_URL.format(book))))
+            df = df[pd.to_numeric(df["Year"], errors="coerce").notna()]
+            df.index = pd.to_datetime(dict(year=df["Year"].astype(int), month=df["Month"].astype(int), day=1))
+            books[book] = df
+        out[c] = _clean(books[book][col], f"EPU {c}")
+    return out
+
+
 SOURCES = {"ust": ust, "yahoo": yahoo, "fred": fred, "ecb": ecb, "boe": boe, "buba": bundesbank, "mof": mof}
 
 
@@ -291,7 +325,11 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
                                 "debt": lambda: oecd_eo(C.EO_DEBT), "gdp": lambda: oecd_eo(C.EO_GDP),
                                 "cpi_eo": lambda: oecd_eo(C.EO_CPI),
                                 "hicp": lambda: {c: hicp(c, k) for c, k in C.ECB_HICP.items()},
-                                "policy_override": lambda: {c: fetch(sk) for c, sk in C.POLICY_OVERRIDE.items()}})
+                                "policy_override": lambda: {c: fetch(sk) for c, sk in C.POLICY_OVERRIDE.items()},
+                                "sovhold": lambda: {c: ecb(k) for c, k in C.ECB_SOV_HOLDINGS.items()},
+                                "bankassets": lambda: {c: ecb(k) for c, k in C.ECB_BANK_ASSETS.items()},
+                                "target2": lambda: {c: ecb(k) for c, k in C.ECB_TARGET2.items()},
+                                "epu": epu})
 
     # ---------------------------------------------------------- daily panel
     today = pd.Timestamp.today().normalize()
@@ -354,6 +392,15 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
         for k, src in (("DEBT", "debt"), ("GDP", "gdp")):
             s = mac[src][c]
             M[f"{k} {c}"] = interp_on_grid(s[:year_end] if s is not None else None, midx)
+
+    # doom-loop channel data (monthly, end-of-month stocks -> month-start index)
+    for c in C.HOME_BIAS_COUNTRIES:
+        for key, col in (("sovhold", "SOVHOLD"), ("bankassets", "BANKASSETS"), ("target2", "TARGET2")):
+            src = (mac[key] or {}).get(c)
+            M[f"{col} {c}"] = on_grid(src, midx, 2)
+        M[f"HOMEBIAS {c}"] = 100 * M[f"SOVHOLD {c}"] / M[f"BANKASSETS {c}"]   # % of bank assets
+    for c, s_ in (mac["epu"] or {}).items():
+        M[f"EPU {c}"] = on_grid(s_, midx, 2)
 
     out = ROOT / "data"
     Mp, Dp = Panel(M), Panel(D)

@@ -422,7 +422,7 @@ a reversal of the post-2011 pattern. UK-DE, US-DE and JP-US mix credit, inflatio
 <p class="lede">VAR(1) on monthly changes in [sovereign metric, bank-stress index], Cholesky-identified, estimated on the 2008-13 crisis window (solid, 68% bootstrap band) and on the full sample (dotted).
 The off-diagonal responses are the doom loop. The amplifier compares the long-run sovereign response with and without the bank-feedback terms.</p>
 <div class="card">{figs['irf']}</div>
-<div class="card">{trans_tbl}<p class="note">Sov→bank: cumulative 12-month bank-stress response (z) to a 100 bp sovereign shock. Bank→sov: cumulative 12-month sovereign response (bp) to a 1z bank-stress shock. Both are taken from the orthogonalised IRFs. Shock to CET1 floor: the parallel yield move that takes the system CET1 ratio to {C.CET1_FLOOR}%, under the illustrative balance-sheet assumptions in <code>config.BANK_BOOK</code>.</p></div>
+<div class="card">{trans_tbl}<p class="note">Sov→bank: cumulative 12-month bank-stress response (z) to a 100 bp sovereign shock. Bank→sov: cumulative 12-month sovereign response (bp) to a 1z bank-stress shock. Both are taken from the orthogonalised IRFs. Shock to CET1 floor: the parallel yield move that takes the system CET1 ratio to {C.CET1_FLOOR}%. For Italy and France, banks' sovereign share of assets now comes from ECB monthly balance-sheet data (domestic government debt held by domestic MFIs). The other balance-sheet parameters remain illustrative assumptions in <code>config.BANK_BOOK</code>.</p></div>
 <div class="card">{figs['cet1']}</div></section>
 
 <section id="stress"><h2>Stress tests on economic data</h2>

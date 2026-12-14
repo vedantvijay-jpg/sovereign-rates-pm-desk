@@ -136,17 +136,21 @@ def text_report(res: dict, views: dict, meta: dict, focus: str | None = None) ->
          "σ is calibrated by the risk model (doom loop + bond vol); 'Regime ×' = vs normal conditions.\n",
          "Pooled indicator league (direction; one coefficient across all instruments, walk-forward):"]
     for l in meta["league"]:
-        L.append(f"  {l['label']:42s} IC {l['pooled_ic']:+.3f}  t {l['t']:+5.1f}  weight now {l['weight_now']:4.0%}  "
-                 f"{reliability(l['pooled_ic'], l['t'])}")
+        L.append(f"  {l['label']:42s} IC {l['pooled_ic']:+.3f}  t {l['t']:+5.1f}  "
+                 f"[pre-{meta['holdout_start'][:4]} {_f(l['ic_dev'], '{:+.3f}')} | holdout {_f(l['ic_holdout'], '{:+.3f}')}]  "
+                 f"weight now {l['weight_now']:4.0%}  {reliability(l['pooled_ic'], l['t'])}")
     b = meta["risk_beta"]
     L.append(f"Risk model: |3m move|/σ = {b['intercept']:.2f} + {b['doom_loop']:+.2f}·doom + {b['bond_vol']:+.2f}·bond-vol"
              f"   (walk-forward IC vs realised |move| {meta['risk_ic']:+.2f})\n")
     cal = meta["calibration"]
     L.append(f"CONVICTION = how strong today's edge (EV incl. carry / σ) is vs all {cal['n_signals']:,} past signals "
              f"(walk-forward, since {cal['since']}), and how signals that strong performed over the next 3m:")
-    for r in cal["table"]:
-        L.append(f"  {r['tier']:7s} pctl {r['pctl_range']:>7s}   n={r['n']:5d}   hit {r['hit']:4.0f}%   "
-                 f"avg P&L {r['avg_pnl_sigma']:+.3f}σ   IR/trade {r['ir_per_trade']:+.3f}")
+    hs = meta["holdout_start"]
+    L.append(f"  {'':7s} {'':12s} {'ALL':>30s}   {'DEVELOPMENT (pre-' + hs[:4] + ')':>30s}   {'HOLDOUT (' + hs[:4] + '+)':>26s}")
+    for r, d, h_ in zip(cal["table"], cal["table_dev"], cal["table_holdout"]):
+        L.append(f"  {r['tier']:7s} pctl {r['pctl_range']:>7s}   n={r['n']:5d} hit {r['hit']:3.0f}% {r['avg_pnl_sigma']:+.3f}σ   "
+                 f"n={d['n']:5d} hit {_f(d['hit'], '{:3.0f}%')} {_f(d['avg_pnl_sigma'], '{:+.3f}σ')}   "
+                 f"n={h_['n']:5d} hit {_f(h_['hit'], '{:3.0f}%')} {_f(h_['avg_pnl_sigma'], '{:+.3f}σ')}")
     L.append("")
     hdr = (f"{'Instrument':11s} {'Conviction':>16s} {'Level':>7s} {'EV':>6s} {'σ':>5s} {'Regime':>7s} {'Carry':>6s} {'P(fall)':>7s} "
            f"{'EV P&L':>8s} {'Edge':>5s}  {'Model call':10s} {'Comp IC':>8s}  {'Quality':9s} {'Your view':>9s} {'Blended':>16s}")
@@ -256,28 +260,34 @@ def html_section(res: dict, views: dict, meta: dict, heat_html: str = "") -> str
              f"<tbody>{''.join(rows)}</tbody></table>")
     lrows = "".join(
         f"<tr><td>{html.escape(l['label'])}</td><td>{_f(l['pooled_ic'], '{:+.3f}')}</td><td>{_f(l['t'], '{:+.1f}')}</td>"
+        f"<td>{_f(l['ic_dev'], '{:+.3f}')}</td><td>{_f(l['ic_holdout'], '{:+.3f}')}</td>"
         f"<td>{l['n']:,}</td><td>{l['weight_now']:.0%}</td>"
         f"<td><span class='rel rel-{reliability(l['pooled_ic'], l['t']).split()[0].lower()}'>{reliability(l['pooled_ic'], l['t'])}</span></td></tr>"
         for l in meta["league"])
     b = meta["risk_beta"]
-    league = (f"<table class='num'><thead><tr><th>Directional indicator (pooled)</th><th>OOS IC</th><th>t</th><th>pairs</th>"
+    league = (f"<table class='num'><thead><tr><th>Directional indicator (pooled)</th><th>OOS IC</th><th>t</th><th>IC pre-2019</th><th>IC holdout</th><th>pairs</th>"
               f"<th>Weight today</th><th>Quality</th></tr></thead><tbody>{lrows}</tbody></table>"
               f"<p class='note'><b>Risk model</b> (doom loop and bond vol scale the expected size of moves): |3m move|/σ = "
-              f"{b['intercept']:.2f} {b['doom_loop']:+.2f}×doom {b['bond_vol']:+.2f}×bond-vol. Its walk-forward IC against the "
+              f"{b['intercept']:.2f} {b['doom_loop']:+.2f}×doom {b['bond_vol']:+.2f}×bond-vol. VIX was tested as a third risk feature and did not improve the walk-forward fit, so it is left out. Its walk-forward IC against the "
               f"realised move size is {meta['risk_ic']:+.2f}. The intercept is above the normal-distribution 0.80 because 3-month moves are "
               f"fatter than √time scaling implies, so σ is calibrated up even in calm regimes. "
               f"The t-stats treat instruments as independent. Many are correlated (IT-DE, FR-DE, FR-IT), so they overstate significance somewhat.</p>")
     cal = meta["calibration"]
+    hs = meta["holdout_start"][:4]
     crows = "".join(f"<tr><td><span class='cv cv-{r['tier'].lower()}'>{r['tier']}</span></td><td>{r['pctl_range']}</td>"
                     f"<td>{r['n']:,}</td><td>{_f(r['hit'], '{:.0f}%')}</td><td>{_f(r['avg_pnl_sigma'], '{:+.3f}σ')}</td>"
-                    f"<td>{_f(r['ir_per_trade'], '{:+.3f}')}</td></tr>" for r in cal["table"])
+                    f"<td>{_f(d['hit'], '{:.0f}%')} · {_f(d['avg_pnl_sigma'], '{:+.3f}σ')} <span class='se'>n={d['n']:,}</span></td>"
+                    f"<td><b>{_f(h_['hit'], '{:.0f}%')} · {_f(h_['avg_pnl_sigma'], '{:+.3f}σ')}</b> <span class='se'>n={h_['n']:,}</span></td></tr>"
+                    for r, d, h_ in zip(cal["table"], cal["table_dev"], cal["table_holdout"]))
     calib = (f"<b class='h3'>How conviction is defined, and whether it has worked</b>"
              f"<table class='num'><thead><tr><th>Tier</th><th>Strength percentile</th><th>Past signals</th><th>Hit rate</th>"
-             f"<th>Avg P&L / trade</th><th>IR / trade</th></tr></thead><tbody>{crows}</tbody></table>"
+             f"<th>Avg P&L / trade</th><th>Development (pre-{hs})</th><th>Holdout ({hs}+)</th></tr></thead><tbody>{crows}</tbody></table>"
              f"<p class='note'>Strength = today's edge (EV incl. carry ÷ σ) ranked against all {cal['n_signals']:,} signals the model has produced "
              f"since {cal['since']}, walk-forward, so each past signal was ranked only against what came before it. The hit rate and P&L are what those signals "
              f"actually earned over the next 3 months. Indicator agreement was tested and did not separate winners from losers, so it is shown for context only. "
-             f"Signal-quality labels are calibrated to macro norms: an out-of-sample IC of 0.05–0.10 is a useful edge.</p>")
+             f"Signal-quality labels are calibrated to macro norms: an out-of-sample IC of 0.05–0.10 is a useful edge. "
+             f"<b>Holdout:</b> signals from {hs} onwards are reported separately. The model was always walk-forward, but its design (indicators, tiers) "
+             f"was chosen with the full history in view, so the holdout column is the fairest test of whether it works.</p>")
     data = to_json(res, views, meta).replace("</", "<\\/")
     return (SECTION.replace("{{BOARD}}", board).replace("{{LEAGUE}}", league).replace("{{CALIB}}", calib).replace("{{DATA}}", data)
             .replace("{{HEAT}}", heat_html)

@@ -88,7 +88,7 @@ INSTRUMENTS = {i.name: i for i in [
 ]}
 
 DIRECTIONAL = ["value", "trend", "carry", "macro_fv", "policy_mom", "policy_pricing",
-               "bank_stress", "vix", "move"]
+               "bank_stress", "vix", "move", "home_bias", "target2", "epu"]
 RISK = ["doom_loop", "bond_vol"]
 INDICATORS = DIRECTIONAL + RISK
 LABELS = {
@@ -97,6 +97,9 @@ LABELS = {
     "macro_fv": "Macro fair-value gap (bp)", "policy_mom": "Policy momentum (6m Δ3M rate, bp)",
     "policy_pricing": "Policy pricing (short yield − policy, bp)",
     "vix": "VIX (log vs 5y)", "move": "MOVE (log vs 5y)",
+    "home_bias": "Bank home bias (12m Δ, pp of assets)",
+    "target2": "TARGET2 outflow (12m, €bn)",
+    "epu": "Policy uncertainty (log vs 5y)",
 }
 MACRO_VARS = ["POLICY", "CPI", "UNEMP", "DEBT", "GDP"]
 
@@ -131,6 +134,14 @@ def policy_pricing(P: Panel, ccy: str) -> np.ndarray:
     return 100 * (P[short] - pol)
 
 
+def _channel(P: Panel, inst: Instrument, fn) -> np.ndarray:
+    """Country-level channel indicator; FR-IT = FR minus IT; NaN where not available."""
+    n = len(P.dates)
+    if inst.name == "FR-IT":
+        return fn("FR") - fn("IT")
+    return fn(inst.country)
+
+
 def build(P: Panel, inst: Instrument, mon: dict) -> dict[str, np.ndarray]:
     """All indicators for one instrument on the monthly panel."""
     x = inst.level(P)
@@ -160,6 +171,15 @@ def build(P: Panel, inst: Instrument, mon: dict) -> dict[str, np.ndarray]:
             "policy_pricing": policy_pricing(P, inst.ccy),
             "vix": _log_vs_mean(P["VIX"]),
             "move": _log_vs_mean(P["MOVE"]),
+            # banks loading up on their own sovereign (moral suasion / foreigners selling)
+            "home_bias": _channel(P, inst, lambda c: diff(P[f"HOMEBIAS {c}"], 12)
+                                  if f"HOMEBIAS {c}" in P else np.full(len(x), np.nan)),
+            # capital flight: TARGET2 liabilities rising (DE: claims rising = periphery outflows)
+            "target2": _channel(P, inst, lambda c: (1 if c == "DE" else -1) * diff(P[f"TARGET2 {c}"], 12) / 1e3
+                                if f"TARGET2 {c}" in P else np.full(len(x), np.nan)),
+            # political / policy risk, 3m-smoothed
+            "epu": _channel(P, inst, lambda c: _log_vs_mean(rolling(P[f"EPU {c}"], 3, "mean", 2))
+                            if f"EPU {c}" in P else np.full(len(x), np.nan)),
         }
     return {"x": x, "vol": vol, **ind}
 

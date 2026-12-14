@@ -180,6 +180,21 @@ class StressModel:
 
 
 # ============================================================ balance sheet
+def calibrate_bank_book(M: Panel) -> dict:
+    """Replace the assumed sovereign share of bank assets with ECB BSI data where available
+    (domestic government debt held by domestic MFIs excl. NCB / total MFI assets)."""
+    used = {}
+    for c in C.BANK_BOOK:
+        k = f"HOMEBIAS {c}"
+        if k in M:
+            d, v = M.last_valid(k)
+            if not np.isnan(v):
+                C.BANK_BOOK[c]["sov_share"] = float(v) / 100
+                C.BANK_BOOK[c]["sov_share_source"] = f"ECB BSI {str(d)[:7]}"
+                used[c] = float(v)
+    return used
+
+
 def cet1_hit(c: str, dy_bp: float) -> float:
     """CET1 ratio depletion (pp) from a parallel yield move on the domestic sovereign book."""
     b = C.BANK_BOOK[c]

@@ -134,3 +134,19 @@ CET1_FLOOR = 10.5  # roughly Pillar 1 + Pillar 2R + buffers: breach => deleverag
 # Crisis window used to estimate "doom-loop regime" dynamics
 CRISIS = ("2008-09", "2013-06")
 EZ_CRISIS_EPISODE = ("2010-03", "2011-11")   # IT-DE: ~100bp -> ~500bp
+
+
+# ---------------------------------------------------------------- doom-loop channel data (ECB)
+# Domestic government debt securities held by domestic MFIs excl. NCB ("home bias"), and
+# total MFI assets: ECB BSI, EUR mn, monthly from 1997. TARGET2 balances: ECB TGB, from 2008.
+HOME_BIAS_COUNTRIES = ["IT", "FR", "ES", "PT", "GR", "DE"]
+ECB_SOV_HOLDINGS = {c: f"BSI/M.{c}.N.A.A30.A.1.U6.2100.Z01.E" for c in HOME_BIAS_COUNTRIES}
+ECB_BANK_ASSETS = {c: f"BSI/M.{c}.N.A.T00.A.1.Z5.0000.Z01.E" for c in HOME_BIAS_COUNTRIES}
+ECB_TARGET2 = {c: f"TGB/M.{c}.N.A094T.U2.EUR.E" for c in HOME_BIAS_COUNTRIES}
+
+# Economic Policy Uncertainty (Baker, Bloom & Davis; policyuncertainty.com), news-based, monthly
+EPU_URL = "https://www.policyuncertainty.com/media/{}_Policy_Uncertainty_Data.xlsx"
+EPU = {"IT": ("Europe", "Italy_News_Index"), "FR": ("Europe", "France_News_Index"),
+       "ES": ("Europe", "Spain_News_Index"), "DE": ("Europe", "Germany_News_Index"),
+       "UK": ("Europe", "UK_News_Index"), "US": ("US", "News_Based_Policy_Uncert_Index"),
+       "JP": ("Japan", "News-based Economic Policy Uncertainty Index")}

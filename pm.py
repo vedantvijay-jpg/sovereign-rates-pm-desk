@@ -36,6 +36,7 @@ def main():
         raise SystemExit(f"unknown instrument {a.instrument!r}; choose from {list(I.INSTRUMENTS)}")
 
     M, _ = load(refresh=a.refresh)
+    T.calibrate_bank_book(M)
     mon = A.monitor_all(M)
     trans = {c: T.fit_transmission(M, c, bands=False) for c in C.COUNTRIES}
     stress = T.run_stress(M, T.StressModel.fit(M), trans)

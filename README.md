@@ -36,6 +36,10 @@ python run.py --no-feedback   # stress tests without doom-loop amplification
 
 For each instrument the sheet reports the expected 3-month move, P(level falls), EV P&L including carry, edge (EV/σ), a suggested DV01, per-instrument diagnostics, scenarios (bull/base/bear, historical analogues, stress tests), and **your call blended with the model**.
 
+**Doom-loop channel data (ECB):** banks' holdings of their own government's debt as a share of their assets ("home bias", monthly since 1997) and TARGET2 balances (since 2008). Also included are the Economic Policy Uncertainty indices (policyuncertainty.com). TARGET2 outflow is a strong directional signal (IC +0.12 overall, +0.10 in the holdout). Home bias flipped sign after the 2012 ECB backstop, so it gets zero weight. For Italy and France, the sovereign share of bank assets in the CET1 stress now comes from the ECB data.
+
+**Holdout:** signals from 2019 onwards are reported separately, in both the indicator league and the conviction tiers. Trend, value and TARGET2 hold up out of sample. The High tier is validated (2019+: 65% hit, +0.37σ per trade). The tiers below it don't separate cleanly in the holdout.
+
 Data notes: US yields come from the official Treasury curve. Policy rates are BoE Bank Rate (UK), the 3M T-bill (US) and the OECD 3M rate (euro area, Japan). The UK's policy-pricing tenor is 5Y, because no free BoE 2Y series was found. Euro-area spreads before 1999 are excluded.
 
 ```bash
@@ -117,7 +121,7 @@ dCET1 = sov_share * duration * dy * fv_share / rwa_density
 
 ## Caveats
 
-* The `BANK_BOOK` parameters in `config.py` are **illustrative**. Calibrate them to the EBA transparency exercise, FR Y-9C and the BoJ FSR before you rely on CET1 figures.
+* The `BANK_BOOK` parameters in `config.py` are **illustrative**, except the Italian and French sovereign share of bank assets, which comes from the ECB's monthly bank balance-sheet data. Calibrate them to the EBA transparency exercise, FR Y-9C and the BoJ FSR before you rely on CET1 figures.
 * The 12-month regressions use overlapping observations and show association, not causation. The VAR is reduced-form.
 * Debt/GDP is the OECD gross-financial-liabilities measure, which is higher than Maastricht debt for some countries. Current-year values are OECD projections.
 * Coefficients with the wrong economic sign are pinned to priors (debt: 0.5–4 bp per pp of debt/GDP, from the literature). They are marked `*` in the dashboard.

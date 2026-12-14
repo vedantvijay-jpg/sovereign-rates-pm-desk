@@ -50,7 +50,19 @@ def signal_series(pm, ind: dict, h: int) -> dict:
     return out
 
 
-def calibrate(series: dict, dates: np.ndarray) -> dict:
+def _tier_table(pn, pc):
+    table = []
+    for k, (th, lbl) in enumerate(TIERS):
+        hi = TIERS[k - 1][0] if k else 101
+        m = (pc >= th) & (pc < hi)
+        table.append({"tier": lbl, "pctl_range": f"{th}–{min(hi, 100)}", "n": int(m.sum()),
+                      "hit": float(np.mean(pn[m] > 0) * 100) if m.any() else np.nan,
+                      "avg_pnl_sigma": float(pn[m].mean()) if m.any() else np.nan,
+                      "ir_per_trade": float(pn[m].mean() / pn[m].std()) if m.sum() > 2 else np.nan})
+    return table
+
+
+def calibrate(series: dict, dates: np.ndarray, holdout_start: str | None = None) -> dict:
     """Walk-forward percentile of every historical signal, then performance by tier."""
     rows = []
     for name, s in series.items():
@@ -69,16 +81,11 @@ def calibrate(series: dict, dates: np.ndarray) -> dict:
         i = j
     done = [r for r in scored if not np.isnan(r[3]) and not np.isnan(r[4])]
     pn = np.array([r[3] for r in done]); pc = np.array([r[4] for r in done])
-    table = []
-    for k, (th, lbl) in enumerate(TIERS):
-        hi = TIERS[k - 1][0] if k else 101
-        m = (pc >= th) & (pc < hi)
-        table.append({"tier": lbl, "pctl_range": f"{th}–{min(hi, 100)}", "n": int(m.sum()),
-                      "hit": float(np.mean(pn[m] > 0) * 100) if m.any() else np.nan,
-                      "avg_pnl_sigma": float(pn[m].mean()) if m.any() else np.nan,
-                      "ir_per_trade": float(pn[m].mean() / pn[m].std()) if m.sum() > 2 else np.nan})
+    td = np.array([dates[r[0]] for r in done])
+    ho = td >= np.datetime64((holdout_start or "2100-01") + "-01", "D")
     first = str(dates[done[0][0]])[:7] if done else None
-    return {"table": table, "sorted_abs_edge": np.array(hist), "since": first, "n_signals": len(done),
+    return {"table": _tier_table(pn, pc), "table_dev": _tier_table(pn[~ho], pc[~ho]),
+            "table_holdout": _tier_table(pn[ho], pc[ho]), "sorted_abs_edge": np.array(hist), "since": first, "n_signals": len(done),
             "by_inst": {n: [(r[4], r[3]) for r in done if r[1] == n] for n in series}}
 
 

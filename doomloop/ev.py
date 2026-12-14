@@ -34,7 +34,11 @@ H = 3                       # horizon, months
 MIN_PAIRS = 120             # pooled (instrument, month) pairs before a forecast is made
 NOTIONAL = 10e6             # P&L shown per 10m notional of the risk leg
 RISK_BUDGET = 250_000       # 1-sigma 3m loss budget per trade, for sizing
+RISK_FEATURES = ["doom_loop", "bond_vol"]   # predict the SIZE of moves
+# (VIX was tested as a third feature: walk-forward risk IC 0.187 vs 0.194 without it -> left out)
 Z90 = 1.2816
+HOLDOUT_START = "2019-01"   # signals from here on are reported separately as the holdout
+HOLDOUT_IDX = [None]        # set per run from the date grid
 SQRT_2_PI = math.sqrt(2 / math.pi)   # E|X| / sigma for a normal
 
 
@@ -142,12 +146,15 @@ class PooledModel:
             cn[np.isnan(P).all(0)] = np.nan
             comp[i] = cn * sig[i]
 
-        # ---- risk model: |fwd|/sigma on [1, doom+, bond_vol], pooled, walk-forward
-        feats = {i: np.vstack([np.ones(n), np.clip(np.nan_to_num(ind[i]["doom_loop"], nan=0.0), 0, 3),
-                               ind[i]["bond_vol"]]) for i in names}
+        # ---- risk model: |fwd|/sigma on [1, doom+, bond_vol, vix], pooled, walk-forward
+        def _feat(i, k):
+            v = ind[i][k]
+            return np.clip(np.nan_to_num(v, nan=0.0), 0, 3) if k == "doom_loop" else v
+        feats = {i: np.vstack([np.ones(n)] + [_feat(i, k) for k in RISK_FEATURES]) for i in names}
+        kf = 1 + len(RISK_FEATURES)
         with np.errstate(all="ignore"):
             r = {i: np.abs(fwd[i]) / sig[i] for i in names}
-        XtX = np.zeros((n, 3, 3)); Xty = np.zeros((n, 3))
+        XtX = np.zeros((n, kf, kf)); Xty = np.zeros((n, kf))
         for i in names:
             F = feats[i]; ok = ~(np.isnan(F).any(0) | np.isnan(r[i]))
             Fo = np.where(ok, F, 0)
@@ -155,11 +162,11 @@ class PooledModel:
             Xty += (Fo * np.where(ok, r[i], 0)).T
         XtX, Xty = np.cumsum(XtX, 0), np.cumsum(Xty, 0)
         risk_mult = {i: np.full(n, np.nan) for i in names}
-        beta_t = np.full((n, 3), np.nan)
+        beta_t = np.full((n, kf), np.nan)
         for t in range(h, n):
             A, v = XtX[t - h], Xty[t - h]
             if A[0, 0] < MIN_PAIRS: continue
-            beta_t[t] = np.linalg.solve(A + 1e-9 * np.eye(3), v)
+            beta_t[t] = np.linalg.solve(A + 1e-9 * np.eye(kf), v)
         rp, rr, regime_mult = [], [], {}
         for i in names:
             pr = np.einsum("nj,jn->n", beta_t, feats[i])
@@ -172,10 +179,13 @@ class PooledModel:
         risk_ic = spearman(np.concatenate(rp), np.concatenate(rr))
 
         league = []
+        split = np.tile(np.arange(n), len(names)) >= HOLDOUT_IDX[0] if HOLDOUT_IDX[0] is not None else None
         for k in DIRECTIONAL:
             P = np.concatenate([pnorm[i][k] for i in names]); Y = np.concatenate([y[i] for i in names])
             ok = ~(np.isnan(P) | np.isnan(Y)); ic = spearman(P, Y)
-            league.append({"key": k, "label": LABELS[k], "pooled_ic": ic,
+            ic_dev = spearman(P[~split], Y[~split]) if split is not None else np.nan
+            ic_ho = spearman(P[split], Y[split]) if split is not None else np.nan
+            league.append({"key": k, "label": LABELS[k], "pooled_ic": ic, "ic_dev": ic_dev, "ic_holdout": ic_ho,
                            "t": ic * math.sqrt(ok.sum() / h) if ok.sum() else np.nan, "n": int(ok.sum()),
                            "slope_now": float(slope[k][-1]) if not np.isnan(slope[k][-1]) else np.nan,
                            "weight_now": float(max(np.nan_to_num(weight[k][-1]), 0))})
@@ -306,16 +316,18 @@ def _stress_map(name: str, r: dict, rows: list) -> float | None:
 
 def analyse_all(ind: dict, dates: np.ndarray, stress_rows: list | None = None):
     from . import conviction as CV
+    HOLDOUT_IDX[0] = int(np.searchsorted(dates, np.datetime64(HOLDOUT_START + "-01", "D")))
     pm = PooledModel.fit(ind)
     res = {n: analyse(n, d, pm, dates, stress_rows) for n, d in ind.items()}
     series = CV.signal_series(pm, ind, H)
-    cal = CV.calibrate(series, dates)
+    cal = CV.calibrate(series, dates, HOLDOUT_START)
     for n in res:
         res[n]["conviction"] = CV.today(n, res[n]["edge"], series, cal)
     res = dict(sorted(res.items(), key=lambda kv: -np.nan_to_num(kv[1]["conviction"]["pctl"])))
     meta = {"league": pm.league, "risk_ic": pm.risk_ic,
-            "risk_beta": {"intercept": pm.risk_beta[0], "doom_loop": pm.risk_beta[1], "bond_vol": pm.risk_beta[2]},
-            "calibration": {"table": cal["table"], "since": cal["since"], "n_signals": cal["n_signals"],
+            "risk_beta": dict(zip(["intercept"] + RISK_FEATURES, pm.risk_beta.tolist())),
+            "holdout_start": HOLDOUT_START,
+            "calibration": {"table": cal["table"], "table_dev": cal["table_dev"], "table_holdout": cal["table_holdout"], "since": cal["since"], "n_signals": cal["n_signals"],
                             "tiers": CV.TIERS,
                             "edge_quantiles": np.quantile(cal["sorted_abs_edge"], np.linspace(0, 1, 201)).tolist()}}
     return res, meta
