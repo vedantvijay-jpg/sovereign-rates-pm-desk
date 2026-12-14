@@ -1,4 +1,4 @@
-# Rebuilds the model on fresh data every weekday and publishes the dashboard to GitHub Pages.
+# Rebuilds the model on fresh data every weekday, and on every push to main, and publishes to GitHub Pages.
 # One-time setup: repo Settings -> Pages -> Source: "GitHub Actions".
 # Private views (views.toml) and trades (ledger/trades.csv) are never published: `--web` skips them.
 name: Publish dashboard
@@ -7,6 +7,9 @@ on:
   schedule:
     - cron: "17 6 * * 1-5"   # 06:17 UTC, Mon-Fri (after ECB/BoE/MoF overnight updates)
   workflow_dispatch:          # "Run workflow" button in the Actions tab
+  push:                       # rebuild when calls/code change (e.g. after trade.py open/close)
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
 
 permissions:
   contents: read
