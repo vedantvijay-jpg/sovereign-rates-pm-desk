@@ -63,6 +63,32 @@ The figures are recomputed every run. Indicator agreement was tested as a second
 
 **Read the signal quality column.** Labels are calibrated to macro norms: Strong means IC ≥ 0.10 and significant, Moderate ≥ 0.05, Weak ≥ 0.02. Even the best directional signals are modest (IC about 0.1), so treat the EVs as evidence for your call, not as the call. The t-stats treat instruments as independent, so correlated spreads overstate them somewhat.
 
+## Daily workflow: from model to your calls
+
+```bash
+python run.py                      # refresh data, full dashboard (private: includes your views + book)
+python pm.py                       # scoreboard, sorted by conviction
+python pm.py IT-DE                 # drill-down before you decide
+```
+
+```bash
+# record a call when you put it on (pass --level for your actual fill)
+python trade.py open IT-DE tightener --dv01 5000 --thesis "TARGET2 stable, carry, ECB backstop"
+python trade.py list               # MTM, risk, and whether the model still agrees
+python trade.py close 1 --level 112.5
+```
+
+Each trade stores the model's call and conviction at entry. The dashboard's **My book** section, and `trade.py list`, then split your closed P&L into *agreed with model* and *overrode model*, so over time you can show where your judgement adds value. Your trades live in `ledger/trades.csv`, which you can edit in a spreadsheet. Standing views go in `views.toml`. Both are git-ignored, so they stay private.
+
+These are paper trades. For real execution you'd place orders with your broker, for example via the BTP/OAT/Bund/Gilt/UST/JGB futures, and then record the fill here.
+
+## Publishing (GitHub Pages + your website)
+
+* `python run.py --web` writes `site/`: a lighter dashboard (Plotly loaded from CDN), `pm_sheet.json` with the machine-readable readings, and `summary.png`. It **leaves out your views and your book**.
+* `.github/workflows/dashboard.yml` rebuilds and publishes `site/` to GitHub Pages every weekday at 06:17 UTC, and on demand from the Actions tab. One-time setup: repo **Settings → Pages → Source: GitHub Actions**.
+* On your website, either link to or iframe `https://USERNAME.github.io/REPO/`, or show live readings with the snippet in `docs/embed_example.html`, which fetches `pm_sheet.json`.
+* To publish a live track record, remove `ledger/trades.csv` from `.gitignore`, commit your trades, and drop `--web`'s book exclusion in `run.py`.
+
 ## Project layout
 
 | File | What it does |
@@ -77,6 +103,8 @@ The figures are recomputed every run. Indicator agreement was tested as a second
 | `doomloop/ev.py` | Walk-forward EV engine, IC, composite, scenarios, analogues, sizing |
 | `doomloop/pm_sheet.py` | Views and blending, call log, text report, dashboard section |
 | `pm.py` | PM decision sheet CLI |
+| `trade.py`, `doomloop/book.py` | Trade blotter: open/close calls, mark to market, attribution vs the model |
+| `.github/workflows/dashboard.yml` | Scheduled rebuild + GitHub Pages deploy |
 | `run.py` | Orchestrates the run and generates the "trends today" commentary |
 
 ## Data sources (all free, no API keys)

@@ -27,6 +27,7 @@ from doomloop import config as C
 from doomloop import dashboard as V
 from doomloop import ev as E
 from doomloop import indicators as I
+from doomloop import book as BK
 from doomloop import pm_sheet as PM
 from doomloop import transmission as T
 from doomloop.data import load
@@ -110,6 +111,8 @@ def main():
     ap.add_argument("--refresh", action="store_true")
     ap.add_argument("--scenario", help='custom 12m macro shock, e.g. "CPI=3,POLICY=1.5,DEBT=5,GDP=-2,UNEMP=1"')
     ap.add_argument("--no-feedback", action="store_true")
+    ap.add_argument("--web", action="store_true",
+                    help="also write site/ for publishing (Plotly from CDN; no private views or trades)")
     a = ap.parse_args()
 
     print("1/6 data")
@@ -154,7 +157,7 @@ def main():
     print("6/6 PM decision sheet + dashboard")
     ind = I.build_all(M, mon)
     res, meta = E.analyse_all(ind, M.dates, stress)
-    views = PM.load_views()
+    views = {} if a.web else PM.load_views()   # never publish private views
     PM.record_calls(res, views)
     print(PM.text_report(res, views, meta))
     comm = commentary(M, D, S, mon, stress)
@@ -166,12 +169,24 @@ def main():
     heat = PM.ic_heatmap(res).to_html(full_html=False, include_plotlyjs=False, config={"displaylogo": False})
     ctx = dict(M=M, D=D, S=S, mon=mon, trans=trans, sm=sm, stress=stress, bt=bt, figs=figs, commentary=comm,
                pm_html=PM.html_section(res, views, meta, heat))
+    bk = BK.mark(res)
+    if not a.web:
+        ctx["book_html"] = BK.html_section(bk)
+        print(BK.text(bk))
     (out / "pm_sheet.json").write_text(PM.to_json(res, views, meta))
     rows = PM.to_rows(res)
     with open(out / "pm_sheet.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
-    (out / "dashboard.html").write_text(V.build_html(ctx))
+    if not a.web:
+        (out / "dashboard.html").write_text(V.build_html(ctx))
+    else:  # publishable bundle: small HTML (Plotly via CDN) + machine-readable readings
+        site = ROOT / "site"; site.mkdir(exist_ok=True)
+        (site / "index.html").write_text(V.build_html(ctx, plotly_cdn=True))
+        (site / "pm_sheet.json").write_text(PM.to_json(res, {}, meta))
     V.static_png(ctx, out / "summary.png")
+    if a.web:
+        import shutil
+        shutil.copy(out / "summary.png", ROOT / "site" / "summary.png")
     with open(out / "stress_tests.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(stress[0])); w.writeheader(); w.writerows(stress)
 

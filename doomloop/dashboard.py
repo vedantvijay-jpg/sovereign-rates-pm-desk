@@ -6,7 +6,7 @@ from datetime import datetime
 
 import numpy as np
 import plotly.graph_objects as go
-from plotly.offline import get_plotlyjs
+from plotly.offline import get_plotlyjs, get_plotlyjs_version
 from plotly.subplots import make_subplots
 
 from . import config as C
@@ -289,7 +289,7 @@ def _fmt_ccy(x):
     return f"{x / 1e6:+.2f}m"
 
 
-def build_html(ctx: dict) -> str:
+def build_html(ctx: dict, plotly_cdn: bool = False) -> str:
     M, D, S, mon = ctx["M"], ctx["D"], ctx["S"], ctx["mon"]
     figs = {k: f.to_html(full_html=False, include_plotlyjs=False, config={"displaylogo": False})
             for k, f in ctx["figs"].items()}
@@ -363,7 +363,7 @@ def build_html(ctx: dict) -> str:
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sovereign–Bank Doom-Loop Monitor</title>
-<script>{get_plotlyjs()}</script>
+{f'<script src="https://cdn.plot.ly/plotly-{get_plotlyjs_version()}.min.js" charset="utf-8"></script>' if plotly_cdn else '<script>' + get_plotlyjs() + '</script>'}
 <style>
 :root{{--ink:{C.INK};--ink2:{C.INK2};--grid:{C.GRID};--plane:#f9f9f9;--surface:#fff}}
 *{{box-sizing:border-box}} body{{margin:0;background:var(--plane);color:var(--ink);font-family:{FONT};line-height:1.45}}
@@ -394,7 +394,7 @@ td{{border-bottom:1px solid var(--grid);padding:5px 8px}} table.num td{{font-var
 <header><h1>Sovereign–Bank Doom-Loop Monitor</h1>
 <div class="sub">Italy · France · United Kingdom · United States · Japan, benchmarked to the German Bund · data as of {asof} ·
 sources: ECB, Eurostat, Bundesbank, Bank of England, Japan MoF, OECD, Yahoo Finance</div></header>
-<nav><a href="#today">Today</a><a href="#pm">PM sheet</a><a href="#yields">Yields</a><a href="#spreads">Spreads</a><a href="#doom">Doom-loop monitor</a>
+<nav><a href="#today">Today</a><a href="#pm">PM sheet</a>{'<a href="#book">My book</a>' if ctx.get('book_html') else ''}<a href="#yields">Yields</a><a href="#spreads">Spreads</a><a href="#doom">Doom-loop monitor</a>
 <a href="#transmission">Shock transmission</a><a href="#stress">Stress tests</a><a href="#trading">Paper trading</a><a href="#method">Method</a></nav>
 <main>
 <section id="today"><h2>Bond market trends today</h2>
@@ -403,6 +403,7 @@ sources: ECB, Eurostat, Bundesbank, Bank of England, Japan MoF, OECD, Yahoo Fina
 <div class="card" style="margin-top:14px"><ul class="comm">{bullets}</ul></div></section>
 
 {ctx.get('pm_html', '')}
+{ctx.get('book_html', '')}
 
 <section id="yields"><h2>Yields</h2>
 <div class="grid2"><div class="card">{figs['daily']}</div><div class="card">{figs['monthly']}</div></div>

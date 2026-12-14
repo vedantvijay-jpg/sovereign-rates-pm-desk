@@ -1,5 +1,6 @@
 numpy>=2.0
 pandas>=2.2
 matplotlib>=3.8
-plotly>=5.20
+plotly>=6.0
 requests>=2.31
+openpyxl>=3.1

@@ -1,4 +1,11 @@
 data/
 __pycache__/
 *.pyc
+site/
+# generated each run (summary.png kept for the README)
+output/*
+!output/summary.png
+# private: your views and your trades / call log (remove these lines to publish a track record)
 views.toml
+ledger/trades.csv
+ledger/pm_calls.jsonl

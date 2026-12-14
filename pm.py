@@ -19,7 +19,7 @@ from doomloop import ev as E
 from doomloop import indicators as I
 from doomloop import pm_sheet as PM
 from doomloop import transmission as T
-from doomloop.data import load
+from doomloop.pipeline import pm_results
 
 
 def main():
@@ -35,12 +35,7 @@ def main():
     if a.instrument and a.instrument not in I.INSTRUMENTS:
         raise SystemExit(f"unknown instrument {a.instrument!r}; choose from {list(I.INSTRUMENTS)}")
 
-    M, _ = load(refresh=a.refresh)
-    T.calibrate_bank_book(M)
-    mon = A.monitor_all(M)
-    trans = {c: T.fit_transmission(M, c, bands=False) for c in C.COUNTRIES}
-    stress = T.run_stress(M, T.StressModel.fit(M), trans)
-    res, meta = E.analyse_all(I.build_all(M, mon), M.dates, stress)
+    res, meta = pm_results(a.refresh)
     views = PM.load_views()
     if a.instrument and a.view is not None:
         views[a.instrument] = {**views.get(a.instrument, {}), "expected_bp": a.view}
