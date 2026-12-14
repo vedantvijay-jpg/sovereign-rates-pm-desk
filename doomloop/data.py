@@ -323,6 +323,7 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
     mac = _pmap(lambda f: f(), {"cpi": oecd_cpi, "unemp": lambda: oecd(C.OECD.format(C.OECD_UNEMP)),
                                 "short": lambda: oecd(C.OECD.format(C.OECD_SHORT)),
                                 "debt": lambda: oecd_eo(C.EO_DEBT), "gdp": lambda: oecd_eo(C.EO_GDP),
+                                "netlend": lambda: oecd_eo(C.EO_NETLEND),
                                 "cpi_eo": lambda: oecd_eo(C.EO_CPI),
                                 "hicp": lambda: {c: hicp(c, k) for c, k in C.ECB_HICP.items()},
                                 "policy_override": lambda: {c: fetch(sk) for c, sk in C.POLICY_OVERRIDE.items()},
@@ -389,9 +390,10 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
             ea = interp_on_grid(eo[:year_end], midx)
             cm[cm.index > cm.last_valid_index()] = ea
         M[f"CPI {c}"] = cm
-        for k, src in (("DEBT", "debt"), ("GDP", "gdp")):
-            s = mac[src][c]
+        for k, src in (("DEBT", "debt"), ("GDP", "gdp"), ("DEFICIT", "netlend")):
+            s = (mac[src] or {}).get(c)
             M[f"{k} {c}"] = interp_on_grid(s[:year_end] if s is not None else None, midx)
+        M[f"DEFICIT {c}"] = -M[f"DEFICIT {c}"]   # deficit, % GDP (positive = borrowing)
 
     # doom-loop channel data (monthly, end-of-month stocks -> month-start index)
     for c in C.HOME_BIAS_COUNTRIES:

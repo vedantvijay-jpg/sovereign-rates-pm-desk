@@ -38,6 +38,13 @@ For each instrument the sheet reports the expected 3-month move, P(level falls),
 
 **Doom-loop channel data (ECB):** banks' holdings of their own government's debt as a share of their assets ("home bias", monthly since 1997) and TARGET2 balances (since 2008). Also included are the Economic Policy Uncertainty indices (policyuncertainty.com). TARGET2 outflow is a strong directional signal (IC +0.12 overall, +0.10 in the holdout). Home bias flipped sign after the 2012 ECB backstop, so it gets zero weight. For Italy and France, the sovereign share of bank assets in the CET1 stress now comes from the ECB data.
 
+**Fair value (lasso and macro factor model):** `doomloop/fairvalue.py` estimates where each instrument *should* trade, using about 17 candidate drivers. These cover policy, inflation and its momentum, unemployment, growth, debt/GDP, deficit/GDP, bank stress, home bias, TARGET2, policy uncertainty, VIX/MOVE, and Bund/UST anchors. Euro spreads use the country-minus-Germany differential of each driver.
+* **Lasso** (coordinate descent in numpy) keeps only the drivers that matter. Its penalty is chosen by rolling-origin cross-validation (four 12-month blocks).
+* **Factor model:** PCA on the standardised drivers (80% of variance, at most 4 factors), then OLS on those factors.
+* Both are fitted walk-forward on a rolling 10-year window and refitted quarterly.
+* For each instrument the dashboard shows FV, the gap, its half-life, the in-sample 3-month convergence, the selected drivers with their contributions and 12-month FV attribution, and the factor loadings.
+* **Out of sample, gaps have *not* reliably closed** (pooled IC of gap vs the next move: +0.04 at 3 months, about 0 at 12 months; negative would mean closing). Fair value is therefore context for your thesis, not a timing signal. As indicators, the gaps get composite weight only if they earn it.
+
 **Holdout:** signals from 2019 onwards are reported separately, in both the indicator league and the conviction tiers. Trend, value and TARGET2 hold up out of sample. The High tier is validated (2019+: 65% hit, +0.37σ per trade). The tiers below it don't separate cleanly in the holdout.
 
 Data notes: US yields come from the official Treasury curve. Policy rates are BoE Bank Rate (UK), the 3M T-bill (US) and the OECD 3M rate (euro area, Japan). The UK's policy-pricing tenor is 5Y, because no free BoE 2Y series was found. Euro-area spreads before 1999 are excluded.

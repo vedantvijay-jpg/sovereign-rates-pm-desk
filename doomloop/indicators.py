@@ -87,14 +87,15 @@ INSTRUMENTS = {i.name: i for i in [
     _curve("JGB 10s30s", "JP", ("JP 30Y", "JP 10Y"), 18.0),
 ]}
 
-DIRECTIONAL = ["value", "trend", "carry", "macro_fv", "policy_mom", "policy_pricing",
-               "bank_stress", "vix", "move", "home_bias", "target2", "epu"]
+DIRECTIONAL = ["value", "trend", "carry", "macro_fv", "fv_lasso", "fv_factor", "policy_mom",
+               "policy_pricing", "bank_stress", "vix", "move", "home_bias", "target2", "epu"]
 RISK = ["doom_loop", "bond_vol"]
 INDICATORS = DIRECTIONAL + RISK
 LABELS = {
     "doom_loop": "Doom-loop score", "bank_stress": "Bank stress (z)", "bond_vol": "Bond vol regime",
     "value": "Value (36m z)", "trend": "Trend (6m, vol-adj.)", "carry": "Carry (bp/yr)",
-    "macro_fv": "Macro fair-value gap (bp)", "policy_mom": "Policy momentum (6m Δ3M rate, bp)",
+    "macro_fv": "Macro FV gap, simple OLS (bp)",
+    "fv_lasso": "FV gap, lasso (bp)", "fv_factor": "FV gap, factor model (bp)", "policy_mom": "Policy momentum (6m Δ3M rate, bp)",
     "policy_pricing": "Policy pricing (short yield − policy, bp)",
     "vix": "VIX (log vs 5y)", "move": "MOVE (log vs 5y)",
     "home_bias": "Bank home bias (12m Δ, pp of assets)",
@@ -185,4 +186,13 @@ def build(P: Panel, inst: Instrument, mon: dict) -> dict[str, np.ndarray]:
 
 
 def build_all(M: Panel, mon: dict) -> dict[str, dict]:
-    return {n: build(M, i, mon) for n, i in INSTRUMENTS.items()}
+    from . import fairvalue as FV
+    out = {}
+    for n, inst in INSTRUMENTS.items():
+        d = build(M, inst, mon)
+        wf = FV.walk_forward(d["x"], FV.drivers(M, inst, mon), M.dates)
+        d["fv_lasso"], d["fv_factor"] = wf["gap_lasso"], wf["gap_factor"]
+        d["_fv_wf"] = wf
+        d["_fv"] = FV.summary(d["x"], wf, M.dates)
+        out[n] = d
+    return out

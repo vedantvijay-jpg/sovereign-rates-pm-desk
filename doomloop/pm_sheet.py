@@ -193,6 +193,27 @@ def text_report(res: dict, views: dict, meta: dict, focus: str | None = None) ->
         for s in r["scenarios"]:
             L.append(f"  {s['name']:46s} {s['d_bp']:+7.1f} bp   {s['pnl_falls_side'] / 1e3:+8.0f}k   "
                      f"{str(s['prob']) + '%' if s['prob'] else ''}")
+        fv = r.get("fair_value")
+        if fv:
+            L.append(f"\nFAIR VALUE (rolling 10y window {fv['window'][0]}–{fv['window'][1]}, refit {fv['refit']}; "
+                     f"{fv['n_used']} of {fv['n_candidates']} drivers usable):")
+            for m in ("lasso", "factor"):
+                q = fv[m]
+                L.append(f"  {m:7s} FV {q['fv']:7.1f} bp   gap {q['gap']:+6.1f} bp ({'cheap' if q['gap'] > 0 else 'rich'} for the "
+                         f"{r['falls_side']})   window R² {q['r2_window']:.2f}   half-life {_f(q['half_life_m'], '{:.1f}m')}   "
+                         f"in-sample 3m convergence {_f(q['conv_3m_bp'], '{:+.1f} bp')}")
+            if fv["drivers"]:
+                L.append(f"  Lasso drivers ({fv['n_selected']} selected; bp per 1σ · contribution today vs window avg · Δ over 12m):")
+                for d in fv["drivers"][:8]:
+                    L.append(f"    {d['label']:38s} {d['coef_bp_per_sd']:+7.1f}   {d['contrib_bp']:+7.1f}   {d['chg12_bp']:+7.1f}")
+            else:
+                L.append("  Lasso selected no drivers: no stable macro relationship in this window (FV = window average).")
+            L.append("  Factors: " + " | ".join(f"F{f['factor']} {f['var_share']:.0%}: {', '.join(f['top'][:2])}" for f in fv["factors"]))
+            ev_ = meta.get("fv_evidence")
+            if ev_:
+                L.append(f"  Out-of-sample check (all instruments): IC of gap vs next move — lasso 3m {ev_['lasso'][3]['all']:+.2f}, "
+                         f"12m {ev_['lasso'][12]['all']:+.2f}; factor 3m {ev_['factor'][3]['all']:+.2f}, 12m {ev_['factor'][12]['all']:+.2f}. "
+                         "Negative would mean gaps close; they mostly don't, so treat FV as context, not a timing signal.")
         L.append("\nClosest historical analogues (indicator profile) and what followed over 3m:")
         L.append("  " + "  ".join(f"{a['date']} ({a['fwd_bp']:+.0f}bp)" for a in r["analogues"]))
         bl = blend(r, views.get(n, {}).get("expected_bp"), views.get(n, {}).get("weight", 0.5))
@@ -248,13 +269,14 @@ def html_section(res: dict, views: dict, meta: dict, heat_html: str = "") -> str
             f"<tr data-inst='{html.escape(n)}' class='pick'><td><b>{html.escape(n)}</b></td>"
             f"<td><span class='cv cv-{cv['tier'].lower()}'>{cv['tier']}</span> <span class='se'>{ordinal(cv['pctl'])} pctl</span></td>"
             f"<td>{_f(cv['exp_hit'], '{:.0f}%')} / {_f(cv['exp_pnl_sigma'], '{:+.2f}σ')}</td><td>{r['level_bp']:.1f}</td>"
+            f"<td>{(_f(r['fair_value']['lasso']['gap'], '{:+.0f}') + ' / ' + _f(r['fair_value']['factor']['gap'], '{:+.0f}')) if r.get('fair_value') else '–'}</td>"
             f"<td>{r['ev_bp']:+.1f}</td><td>{r['sigma_bp']:.1f}</td><td>{r['regime_mult']:.2f}×</td><td>{r['carry_eq_bp']:+.1f}</td>"
             f"<td>{r['p_fall']:.0f}%</td><td>{r['ev_pnl'] / 1e3:+.0f}k</td><td>{r['edge']:+.2f}</td>"
             f"<td>{r['model_side']}</td><td>{_f(r['composite_ic'], '{:+.2f}')} <span class='se'>(t {_f(r['composite_ic_t'], '{:+.1f}')})</span></td>"
             f"<td><span class='rel rel-{rel.split()[0].lower()}'>{rel}</span></td>"
             f"<td>{(f'{v['expected_bp']:+.0f} bp @ {b['weight']:.0%}' if 'expected_bp' in v else '–')}</td>"
             f"<td>{(f'<b>{b['side']}</b> {b['ev_pnl'] / 1e3:+.0f}k · <span class=\'cv cv-{bcv['tier'].lower()}\'>{bcv['tier']}</span>' if bcv else '–')}</td></tr>")
-    board = ("<table class='num'><thead><tr><th>Instrument</th><th>Conviction</th><th>Tier track record (hit / avg)</th><th>Level (bp)</th><th>Model EV 3m (bp)</th><th>σ 3m (bp)</th>"
+    board = ("<table class='num'><thead><tr><th>Instrument</th><th>Conviction</th><th>Tier track record (hit / avg)</th><th>Level (bp)</th><th>FV gap lasso / factor (bp)</th><th>Model EV 3m (bp)</th><th>σ 3m (bp)</th>"
              "<th>Risk regime</th><th>Carry 3m (bp eq.)</th><th>P(level falls)</th><th>EV P&L / 10m</th><th>Edge (EV/σ)</th>"
              "<th>Model call</th><th>Composite OOS IC</th><th>Signal quality</th><th>Your view</th><th>Blended call</th></tr></thead>"
              f"<tbody>{''.join(rows)}</tbody></table>")
@@ -322,6 +344,8 @@ They scale σ, which drives the odds, the scenario bands and the size. The <b>OO
     </div>
   </div>
   <div id="pm-chart" style="height:300px"></div>
+  <b class="h3">Fair value: where fundamentals say it should trade</b>
+  <div class="grid2"><div id="pm-fvchart" style="height:300px"></div><div id="pm-fv"></div></div>
 </div>
 </section>
 <script>
@@ -365,6 +389,7 @@ function render(n){
   let s = "<table class='num'><thead><tr><th>Scenario</th><th>Move (bp)</th><th>"+r.falls_side+" P&L / 10m</th><th>Prob.</th></tr></thead><tbody>";
   for (const x of r.scenarios) s += `<tr><td>${x.name}</td><td>${fmt(x.d_bp,1,true)}</td><td>${fmt(x.pnl_falls_side/1e3,0,true)}k</td><td>${x.prob?x.prob+"%":""}</td></tr>`;
   $("pm-scen").innerHTML = s + "</tbody></table>";
+  renderFV(r);
   $("pm-an").innerHTML = r.analogues.map(a => `${a.date}: <b>${fmt(a.fwd_bp,0,true)} bp</b>`).join(" · ");
   const hd = r.history; const i0 = hd.dates.findIndex(d => d >= "2005-01");
   const xs = hd.dates.slice(i0);
@@ -375,6 +400,31 @@ function render(n){
      font: {family: 'system-ui, -apple-system, "Segoe UI", sans-serif', size: 12}, hovermode: "x unified",
      title: {text: "Composite forecast vs what followed (next 3 months)", x: 0, font: {size: 13}}, bargap: 0},
     {displaylogo: false, responsive: true});
+}
+function renderFV(r){
+  const fv = r.fair_value, hd = r.history;
+  if (!fv) { $("pm-fv").innerHTML = "<p class='note'>No fair-value model for this instrument.</p>"; Plotly.purge("pm-fvchart"); return; }
+  const i0 = hd.dates.findIndex(d => d >= "2005-01"), xs = hd.dates.slice(i0);
+  Plotly.react("pm-fvchart", [
+    {x: xs, y: hd.x.slice(i0), name: "level", line: {color: "#191919", width: 2}, hovertemplate: "%{y:.1f} bp"},
+    {x: xs, y: hd.fv_lasso.slice(i0), name: "FV lasso", line: {color: "#257de0", width: 2}, hovertemplate: "%{y:.1f} bp"},
+    {x: xs, y: hd.fv_factor.slice(i0), name: "FV factor", line: {color: "#f47230", width: 2, dash: "dot"}, hovertemplate: "%{y:.1f} bp"}],
+    {template: "plotly_white", margin: {l: 50, r: 20, t: 30, b: 30}, legend: {orientation: "h", y: 1.12}, hovermode: "x unified",
+     font: {family: 'system-ui, -apple-system, "Segoe UI", sans-serif', size: 12},
+     title: {text: "Level vs walk-forward fair value (bp)", x: 0, font: {size: 13}}}, {displaylogo: false, responsive: true});
+  const row = (m, q) => `<tr><td>${m}</td><td>${fmt(q.fv)}</td><td><b>${fmt(q.gap,1,true)}</b> <span class="se">${q.gap>0?"cheap":"rich"} for ${r.falls_side}</span></td>
+    <td>${fmt(q.r2_window,2)}</td><td>${q.half_life_m===null?"–":fmt(q.half_life_m,1)+"m"}</td><td>${q.conv_3m_bp===null?"–":fmt(q.conv_3m_bp,1,true)}</td></tr>`;
+  let h = `<table class="num"><thead><tr><th>Model</th><th>FV (bp)</th><th>Gap</th><th>R² (window)</th><th>Half-life</th><th>3m convergence (in-sample)</th></tr></thead><tbody>
+    ${row("Lasso", fv.lasso)}${row("Factor", fv.factor)}</tbody></table>`;
+  h += fv.drivers.length ? `<table class="num"><thead><tr><th>Lasso driver (${fv.n_selected} of ${fv.n_used})</th><th>bp per 1σ</th><th>Contribution today</th><th>Δ FV over 12m</th></tr></thead><tbody>
+    ${fv.drivers.slice(0,8).map(d => `<tr><td>${d.label}</td><td>${fmt(d.coef_bp_per_sd,1,true)}</td><td>${fmt(d.contrib_bp,1,true)}</td><td>${fmt(d.chg12_bp,1,true)}</td></tr>`).join("")}</tbody></table>`
+    : `<p class="note">The lasso selected no drivers in this window: no stable macro relationship, so FV = the window average.</p>`;
+  h += `<p class="note"><b>Factors:</b> ${fv.factors.map(f => `F${f.factor} (${Math.round(100*f.var_share)}%): ${f.top.slice(0,2).join(", ")}`).join(" · ")}</p>`;
+  const ev = DATA.meta.fv_evidence;
+  if (ev) h += `<p class="note"><b>Does the gap close?</b> Pooled out-of-sample IC of gap vs next move (negative = closes): lasso
+    3m ${fmt(ev.lasso[3].all,2,true)}, 12m ${fmt(ev.lasso[12].all,2,true)}; factor 3m ${fmt(ev.factor[3].all,2,true)}, 12m ${fmt(ev.factor[12].all,2,true)}.
+    Historically, gaps have <i>not</i> reliably closed. Use fair value to understand what is priced and why, not to time entries. As indicators, the gaps get composite weight only if they earn it.</p>`;
+  $("pm-fv").innerHTML = h;
 }
 function blend(){
   const r = R[$("pm-inst").value]; const view = parseFloat($("pm-view").value); const w = $("pm-w").value/100;

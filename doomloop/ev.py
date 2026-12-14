@@ -293,7 +293,10 @@ def analyse(name: str, data: dict, pm: PooledModel, dates: np.ndarray,
         "full_risk_dv01": full_dv01, "model_dv01": full_dv01 * min(abs(edge) / 0.5, 1.0),
         "composite_ic": comp_ic, "composite_ic_t": comp_t, "composite_hit": comp_hit,
         "indicators": reads, "scenarios": out, "analogues": analogues,
+        "fair_value": data.get("_fv"),
         "history": {"dates": [str(d)[:7] for d in dates], "x": _l(x), "composite": _l(comp), "fwd": _l(fwd),
+                    "fv_lasso": _l(data["_fv_wf"]["fv_lasso"]) if "_fv_wf" in data else None,
+                    "fv_factor": _l(data["_fv_wf"]["fv_factor"]) if "_fv_wf" in data else None,
                     "sigma": _l(pm.sig[name] * np.nan_to_num(pm.risk_mult[name], nan=1.0))},
     }
 
@@ -314,6 +317,12 @@ def _stress_map(name: str, r: dict, rows: list) -> float | None:
     return None                     # curves / periphery: not mapped
 
 
+def _fv_evidence(ind, dates):
+    from .fairvalue import evidence
+    store = {n: (d["x"], d["_fv_wf"]) for n, d in ind.items() if "_fv_wf" in d}
+    return evidence(store, dates, HOLDOUT_START) if store else None
+
+
 def analyse_all(ind: dict, dates: np.ndarray, stress_rows: list | None = None):
     from . import conviction as CV
     HOLDOUT_IDX[0] = int(np.searchsorted(dates, np.datetime64(HOLDOUT_START + "-01", "D")))
@@ -327,6 +336,7 @@ def analyse_all(ind: dict, dates: np.ndarray, stress_rows: list | None = None):
     meta = {"league": pm.league, "risk_ic": pm.risk_ic,
             "risk_beta": dict(zip(["intercept"] + RISK_FEATURES, pm.risk_beta.tolist())),
             "holdout_start": HOLDOUT_START,
+            "fv_evidence": _fv_evidence(ind, dates),
             "calibration": {"table": cal["table"], "table_dev": cal["table_dev"], "table_holdout": cal["table_holdout"], "since": cal["since"], "n_signals": cal["n_signals"],
                             "tiers": CV.TIERS,
                             "edge_quantiles": np.quantile(cal["sorted_abs_edge"], np.linspace(0, 1, 201)).tolist()}}

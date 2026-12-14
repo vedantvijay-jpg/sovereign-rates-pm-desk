@@ -81,6 +81,7 @@ OECD_UNEMP = "OECD.SDD.TPS,DSD_LFS@DF_IALFS_UNE_M,1.0/ITA+FRA+GBR+JPN+USA+ESP+PR
 OECD_SHORT = "OECD.SDD.STES,DSD_STES@DF_FINMARK,4.0/ITA+FRA+GBR+JPN+USA+ESP+PRT+GRC+DEU.M.IR3TIB.PA....."
 OECD_EO = "OECD.ECO.MAD,DSD_EO@DF_EO,/ITA+FRA+GBR+JPN+USA+ESP+PRT+GRC+DEU.{}.A"
 EO_DEBT, EO_GDP, EO_CPI = "GGFLQ", "GDPV_ANNPCT", "CPI_YTYPCT"
+EO_NETLEND = "NLGQ"   # general-government net lending, % GDP (deficit = minus this)
 #  GGFLQ: general-government gross financial liabilities, % GDP (OECD definition,
 #  higher than Maastricht debt for some countries); GDPV_ANNPCT: real GDP growth.
 # Monthly CPI (y/y): ECB HICP for euro members, OECD for UK/US; Japan's OECD monthly
