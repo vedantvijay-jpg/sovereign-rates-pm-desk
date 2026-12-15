@@ -61,9 +61,23 @@ def add_mark(trade_id: str, level: float, on: str | None = None):
 
 
 def model_point_at(paths: dict, inst: str, on: str):
-    """(date, level) of the model's latest observation on or before a date: daily where available."""
+    """(date, level) of the model on or before a date: daily where available. Monthly series are
+    monthly AVERAGES, so each is treated as the mid-month level and interpolated between months
+    (no extrapolation past the latest month) - comparing a late-month date with the plain
+    monthly average misstates the level whenever the spread is trending."""
     if not paths or inst not in paths: return None, None
-    d, x = paths[inst]; m = (d <= np.datetime64(on[:10])) & ~np.isnan(x)
+    d, x = paths[inst]; ok = ~np.isnan(x); d, x = d[ok], x[ok]
+    t = np.datetime64(on[:10])
+    if len(d) > 1 and (d[-1] - d[-2]) > np.timedelta64(20, "D"):      # monthly averages
+        mids = d + np.timedelta64(14, "D")
+        m = mids <= t
+        if not m.any(): return None, None
+        i = int(np.flatnonzero(m)[-1])
+        if i + 1 < len(mids):
+            w = (t - mids[i]) / (mids[i + 1] - mids[i])
+            return t, float(x[i] + w * (x[i + 1] - x[i]))
+        return d[i], float(x[i])
+    m = d <= t
     return (d[m][-1], float(x[m][-1])) if m.any() else (None, None)
 
 
