@@ -737,6 +737,177 @@
       "z": -0.4,
       "reason": "mean reversion complete",
       "pnl_closed": 20640.0
+    },
+    {
+      "date": "2005-09-22",
+      "action": "OPEN",
+      "side": "TIGHTENER",
+      "spread_bp": 107.1,
+      "z": 2.01,
+      "reason": "spread rich vs 252-bar mean (z=2.01)",
+      "pnl_closed": 0.0
+    },
+    {
+      "date": "2007-08-30",
+      "action": "OPEN",
+      "side": "WIDENER",
+      "spread_bp": 58.9,
+      "z": -2.35,
+      "reason": "spread tight vs 252-bar mean (z=-2.35)",
+      "pnl_closed": 0.0
+    },
+    {
+      "date": "2007-09-14",
+      "action": "STOP",
+      "side": "FLAT",
+      "spread_bp": 55.5,
+      "z": -3.07,
+      "reason": "STOP: spread collapse beyond z_stop",
+      "pnl_closed": -27040.0
+    },
+    {
+      "date": "2010-07-29",
+      "action": "CLOSE",
+      "side": "FLAT",
+      "spread_bp": 69.0,
+      "z": 0.41,
+      "reason": "mean reversion complete",
+      "pnl_closed": -103360.0
+    },
+    {
+      "date": "2010-12-20",
+      "action": "OPEN",
+      "side": "WIDENER",
+      "spread_bp": 48.3,
+      "z": -2.17,
+      "reason": "spread tight vs 252-bar mean (z=-2.17)",
+      "pnl_closed": 0.0
+    },
+    {
+      "date": "2011-01-28",
+      "action": "OPEN",
+      "side": "WIDENER",
+      "spread_bp": 48.6,
+      "z": -2.08,
+      "reason": "spread tight vs 252-bar mean (z=-2.08)",
+      "pnl_closed": 0.0
+    },
+    {
+      "date": "2013-01-03",
+      "action": "STOP",
+      "side": "FLAT",
+      "spread_bp": 60.5,
+      "z": 3.1,
+      "reason": "STOP: spread blow-out beyond z_stop",
+      "pnl_closed": -95600.0
+    },
+    {
+      "date": "2015-06-04",
+      "action": "OPEN",
+      "side": "WIDENER",
+      "spread_bp": 112.8,
+      "z": -2.02,
+      "reason": "spread tight vs 252-bar mean (z=-2.02)",
+      "pnl_closed": 0.0
+    },
+    {
+      "date": "2015-06-18",
+      "action": "CLOSE",
+      "side": "FLAT",
+      "spread_bp": 134.7,
+      "z": -0.37,
+      "reason": "mean reversion complete",
+      "pnl_closed": 175840.0
+    },
+    {
+      "date": "2018-06-08",
+      "action": "OPEN",
+      "side": "TIGHTENER",
+      "spread_bp": 105.7,
+      "z": 2.01,
+      "reason": "spread rich vs 252-bar mean (z=2.01)",
+      "pnl_closed": 0.0
+    },
+    {
+      "date": "2018-06-14",
+      "action": "CLOSE",
+      "side": "FLAT",
+      "spread_bp": 89.6,
+      "z": 0.28,
+      "reason": "mean reversion complete",
+      "pnl_closed": 128960.0
+    },
+    {
+      "date": "2018-09-18",
+      "action": "OPEN",
+      "side": "TIGHTENER",
+      "spread_bp": 109.7,
+      "z": 2.03,
+      "reason": "spread rich vs 252-bar mean (z=2.03)",
+      "pnl_closed": 0.0
+    },
+    {
+      "date": "2019-12-11",
+      "action": "CLOSE",
+      "side": "FLAT",
+      "spread_bp": 108.3,
+      "z": -0.44,
+      "reason": "mean reversion complete",
+      "pnl_closed": 103120.0
+    },
+    {
+      "date": "2021-02-19",
+      "action": "OPEN",
+      "side": "TIGHTENER",
+      "spread_bp": 110.7,
+      "z": 2.18,
+      "reason": "spread rich vs 252-bar mean (z=2.18)",
+      "pnl_closed": 0.0
+    },
+    {
+      "date": "2022-01-26",
+      "action": "OPEN",
+      "side": "TIGHTENER",
+      "spread_bp": 135.7,
+      "z": 2.17,
+      "reason": "spread rich vs 252-bar mean (z=2.17)",
+      "pnl_closed": 0.0
+    },
+    {
+      "date": "2022-03-01",
+      "action": "CLOSE",
+      "side": "FLAT",
+      "spread_bp": 113.8,
+      "z": -0.5,
+      "reason": "mean reversion complete",
+      "pnl_closed": 174960.0
+    },
+    {
+      "date": "2022-07-21",
+      "action": "OPEN",
+      "side": "WIDENER",
+      "spread_bp": 83.4,
+      "z": -2.02,
+      "reason": "spread tight vs 252-bar mean (z=-2.02)",
+      "pnl_closed": 0.0
+    },
+    {
+      "date": "2022-07-27",
+      "action": "CLOSE",
+      "side": "FLAT",
+      "spread_bp": 107.9,
+      "z": -0.42,
+      "reason": "mean reversion complete",
+      "pnl_closed": 196000.0
+    },
+    {
+      "date": "2024-09-25",
+      "action": "OPEN",
+      "side": "TIGHTENER",
+      "spread_bp": 177.1,
+      "z": 2.02,
+      "reason": "spread rich vs 252-bar mean (z=2.02)",
+      "pnl_closed": 0.0
     }
   ],
   "marks": [
@@ -747,6 +918,14 @@
       "position": "FLAT",
       "open_mtm": 0.0,
       "cum_pnl": 2164590.0
+    },
+    {
+      "date": "2026-12-11",
+      "spread_bp": 182.0,
+      "z": 0.27,
+      "position": "FLAT",
+      "open_mtm": 0.0,
+      "cum_pnl": 2476976.0
     }
   ],
   "name": "UK-DE (daily)",
@@ -766,13 +945,13 @@
     "ppy": 252
   },
   "metrics": {
-    "Total P&L": 2164589.7222222253,
-    "Ann. P&L": 97389.14658096772,
-    "Sharpe": 0.310568114596988,
-    "Max drawdown": -728423.253968253,
-    "Hit rate": 0.6585365853658537,
+    "Total P&L": 2476975.6349206395,
+    "Ann. P&L": 116281.27049180328,
+    "Sharpe": 0.4034136369313546,
+    "Max drawdown": -521933.928571428,
+    "Hit rate": 0.6341463414634146,
     "Round trips": 41,
-    "Time in market": 0.2537046955900732,
-    "Benchmark Sharpe": 0.09800444090551878
+    "Time in market": 0.18386736214605068,
+    "Benchmark Sharpe": 0.09364406958081548
   }
 }

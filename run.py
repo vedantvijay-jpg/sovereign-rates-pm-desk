@@ -28,6 +28,7 @@ from doomloop import dashboard as V
 from doomloop import ev as E
 from doomloop import indicators as I
 from doomloop import book as BK
+from doomloop import checks as CK
 from doomloop import freshness as FR
 from doomloop import pm_sheet as PM
 from doomloop import transmission as T
@@ -70,7 +71,8 @@ def commentary(M, D, S, mon, stress) -> list[str]:
     for c, lbl in (("UK", "Gilt"), ("JP", "JGB"), ("US", "Treasury")):
         k = f"{c} 10Y"
         j, v = _last(D.dates, D[k])
-        y12 = D[k][max(j - 252, 0)]
+        yago = np.flatnonzero((D.dates <= D.dates[j] - np.timedelta64(365, "D")) & ~np.isnan(D[k]))
+        y12 = D[k][yago[-1]] if len(yago) else np.nan
         yr = D[k][max(j - 252, 0): j + 1]
         hi = np.nanmax(yr); jhi = max(j - 252, 0) + int(np.nanargmax(yr))
         older = np.flatnonzero(D[k][: max(j - 252, 0)] >= v)   # before the past year
@@ -145,7 +147,7 @@ def main():
     Sd = A.spreads(D)
     for name, c in (("UK-DE", "UK"), ("US-DE", "US")):
         bsi_d, _ = A.bank_stress_index(D, c, "D")
-        m = D.dates >= np.datetime64("2005-01-01")
+        m = (D.dates >= np.datetime64("2005-01-01")) & ~np.isnan(Sd[name])   # real closes only
         bt.append(B.run(name + " (daily)", D.dates[m], Sd[name][m], bsi_d[m], Pd))
     lbs, zs = [24, 36, 48, 60], [1.0, 1.25, 1.5, 2.0, 2.5]
     sweep = B.sweep("IT-DE", bt[0].dates, bt[0].spread, mon["IT"]["bsi"][np.isin(M.dates, bt[0].dates)], Pm, lbs, zs)
@@ -185,6 +187,10 @@ def main():
     ctx["book_html"] = BK.html_section(bk, public=a.web)
     meta["book"] = BK.to_public(bk)
     print(BK.text(bk))
+    chk = CK.run_checks(M, D, res, price_paths(M, D))
+    print(CK.text(chk))
+    meta["checks"] = {"passed": chk["passed"], "failures": chk["failures"], "warnings": chk["warnings"]}
+    ctx["fresh_table"] = ctx.get("fresh_table", "") + CK.html(chk)
     (out / "pm_sheet.json").write_text(PM.to_json(res, views, meta))
     rows = PM.to_rows(res)
     with open(out / "pm_sheet.csv", "w", newline="") as f:
@@ -192,6 +198,9 @@ def main():
     if not a.web:
         (out / "dashboard.html").write_text(V.build_html(ctx))
     else:  # publishable bundle: small HTML (Plotly via CDN) + machine-readable readings
+        if chk["failures"]:
+            raise SystemExit("REFUSING TO PUBLISH: integrity checks failed -> " + "; ".join(chk["failures"])
+                             + ". The previous site stays live.")
         if fresh["critical_late"]:
             raise SystemExit("REFUSING TO PUBLISH: core yield data is stale -> "
                              + ", ".join(r["series"] for r in fresh["critical_late"])

@@ -46,7 +46,7 @@
         ${doom.map(c => `<tr><td>${c.name}</td><td><span class="tag ${cls(c.regime)}">${c.regime}</span></td>
           <td>${f(c.score, 2, false)}</td><td>${f(c.bank_stress, 2)}</td><td>${c.asof || "&ndash;"}</td></tr>`).join("")}</table>
       <p><b>Model calls above Noise</b> <span class="small">(conviction = signal strength vs every past model signal; High historically hit ~65% in 2019&ndash;26)</span></p>
-      <table><tr><th>Instrument</th><th>Model call</th><th>Conviction</th><th>Level (bp, month avg)</th><th>Edge</th><th>FV gap</th><th>As of</th></tr>
+      <table><tr><th>Instrument</th><th>Model call</th><th>Conviction</th><th>Level (bp, month avg, ECB Bund basis)</th><th>Edge</th><th>FV gap</th><th>As of</th></tr>
         ${top.map(r => `<tr><td>${r.name}</td><td>${r.model_side}</td>
           <td><span class="tag ${r.conviction.tier === "High" ? "high" : ""}">${r.conviction.tier}</span></td>
           <td>${f(r.level_bp, 1, false)}</td><td>${f(r.edge, 2)}&sigma;</td>

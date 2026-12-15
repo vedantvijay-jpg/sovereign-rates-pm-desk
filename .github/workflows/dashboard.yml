@@ -31,14 +31,17 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt pytest
+      - name: Unit tests (data alignment, marking, blotter)
+        run: python -m pytest -q tests
       # keep yesterday's raw downloads as a fallback if a source is briefly down
       - uses: actions/cache@v4
         with:
           path: data/raw
           key: raw-${{ github.run_id }}
           restore-keys: raw-
-      - run: python run.py --web
+      - name: Build (refuses to publish if integrity checks or core-data freshness fail)
+        run: python run.py --web
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

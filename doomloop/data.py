@@ -285,6 +285,20 @@ def on_grid_no_tail(s: pd.Series | None, idx: pd.DatetimeIndex, limit: int = 3) 
     return out
 
 
+def splice_tail(monthly_src: pd.Series, daily_mean: pd.Series, n: int = 12) -> tuple[pd.Series, float]:
+    """Extend a monthly source past its last value with monthly means of a daily series, shifted
+    by the average gap between the two over the last `n` overlapping months (different bond
+    baskets sit at different levels; an unadjusted join would create a fake jump)."""
+    both = pd.concat([monthly_src, daily_mean], axis=1).dropna().tail(n)
+    gap = float((both.iloc[:, 0] - both.iloc[:, 1]).mean()) if len(both) >= 6 else 0.0
+    out = monthly_src.copy()
+    last = monthly_src.last_valid_index()
+    tail = daily_mean.index > last if last is not None else slice(None)
+    out = out.reindex(out.index.union(daily_mean.index))
+    out[out.index > last] = (daily_mean + gap).reindex(out.index)[out.index > last]
+    return out, gap
+
+
 def interp_on_grid(s: pd.Series | None, idx: pd.DatetimeIndex) -> pd.Series:
     """Time-weighted linear interpolation onto `idx`; NaN before the first point,
     held flat after the last (for annual series placed mid-year)."""
@@ -348,9 +362,9 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
     didx = pd.bdate_range("1990-01-01", today)
     D = pd.DataFrame(index=didx)
     for c in C.DAILY_YIELDS:
-        D[f"{c} 10Y"] = on_grid_no_tail(dy[c], didx, 3)
+        D[f"{c} 10Y"] = on_grid_no_tail(dy[c], didx, 0)   # no fill: spreads only on days both markets closed
     for k in C.EXTRA_DAILY:
-        D[k] = on_grid_no_tail(dy[k], didx, 3)
+        D[k] = on_grid_no_tail(dy[k], didx, 0)
     for c, s in ciss.items():
         D[f"CISS {c}"] = on_grid(s, didx, 3)
     for c, tks in C.BANKS.items():
@@ -365,17 +379,28 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
     M = pd.DataFrame(index=midx)
     for c, s in my.items():
         M[f"{c} 10Y"] = on_grid(s, midx)
-    # UK/US/JP have no monthly source; euro members' monthly series lag the daily
-    # data -> fill the tail with monthly means of daily yields
+    # Monthly means of daily yields. The current (partial) month is averaged only up to the
+    # last date EVERY daily yield has a real close, so all legs cover the same days.
+    yield_cols = [f"{c} 10Y" for c in C.DAILY_YIELDS] + list(C.EXTRA_DAILY)
+    common_end = min(D[k].last_valid_index() for k in yield_cols)
+    Dc = D.loc[:common_end]
+    # UK/US/JP have no monthly source. For euro members (DE) the ECB monthly series lags,
+    # so its tail is filled with monthly means of the daily (Bundesbank) yields, shifted by
+    # their average gap to the ECB series over the last 12 overlapping months: the two use
+    # different bond baskets (~7bp apart), and an unadjusted join would move every spread
+    # to Bunds by that much in the spliced months.
+    SPLICE_GAP = {}
     for c in C.DAILY_YIELDS:
-        dm = monthly(D[f"{c} 10Y"]).reindex(midx)
+        dm = monthly(Dc[f"{c} 10Y"]).reindex(midx)
         k = f"{c} 10Y"
         if k not in M:
             M[k] = dm
         else:
-            M.loc[M.index > M[k].last_valid_index(), k] = dm
+            spliced, gap = splice_tail(M[k], dm)
+            SPLICE_GAP[k] = gap
+            M[k] = spliced.reindex(midx)
     for k in C.EXTRA_DAILY:
-        M[k] = monthly(D[k]).reindex(midx)
+        M[k] = monthly(Dc[k]).reindex(midx)
     for c in C.CISS:
         M[f"CISS {c}"] = monthly(D[f"CISS {c}"]).reindex(midx)
     for k in C.GLOBAL_RISK:
@@ -434,7 +459,9 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
                 continue
             fresh[f"{cat} {c}"] = _last(s_)
     (ROOT / "data").mkdir(exist_ok=True)
-    (ROOT / "data" / "freshness.json").write_text(json.dumps({"built": str(today.date()), "last_obs": fresh}, indent=1))
+    (ROOT / "data" / "freshness.json").write_text(json.dumps({"built": str(today.date()), "last_obs": fresh,
+                                                             "common_yield_end": str(common_end.date()),
+                                                             "splice_gap_pct": SPLICE_GAP}, indent=1))
 
     out = ROOT / "data"
     Mp, Dp = Panel(M), Panel(D)
