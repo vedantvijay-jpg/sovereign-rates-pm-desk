@@ -23,7 +23,7 @@ BLOTTER = ROOT / "ledger" / "trades.csv"
 MARKS = ROOT / "ledger" / "marks.csv"     # your own quotes: id,date,level_bp
 FIELDS = ["id", "instrument", "side", "dv01", "entry_date", "entry_level_bp", "thesis",
           "target_bp", "stop_bp", "expires", "basis_bp",
-          "model_reason", "my_view", "wrong_if",
+          "model_reason", "my_view", "wrong_if", "entry_rule",
           "model_side_at_entry", "model_edge_at_entry", "conviction_at_entry",
           "exit_date", "exit_level_bp", "realised_pnl", "exit_reason", "status"]
 
@@ -83,6 +83,26 @@ def quoted_path(row: dict, paths: dict, marks: dict):
     return pts
 
 
+def is_pending(row: dict) -> bool:
+    return not row.get("entry_level_bp")
+
+
+def resolve_entries(rows: list, paths: dict | None) -> bool:
+    """Fill 'entry = that day's close' trades once a real close exists for the entry date
+    (every leg observed that day). Returns True if any row changed."""
+    changed = False
+    for r in rows:
+        if r["status"] != "open" or not is_pending(r) or r.get("entry_rule") != "close":
+            continue
+        if not paths or r["instrument"] not in paths:
+            continue
+        d, x = paths[r["instrument"]]
+        m = (d == np.datetime64(r["entry_date"][:10])) & ~np.isnan(x)
+        if m.any():
+            r["entry_level_bp"] = f"{float(x[m][0]):.2f}"; r["basis_bp"] = "0.00"; changed = True
+    return changed
+
+
 def _sign(inst_name: str, side: str) -> int:
     inst = INSTRUMENTS[inst_name]
     if side == inst.falls_side: return 1
@@ -127,19 +147,22 @@ def model_reason(r: dict) -> str:
 def open_trade(res: dict, instrument: str, side: str, dv01: float, thesis: str = "",
                level: float | None = None, on: str | None = None,
                target=None, stop=None, expires: str | None = None, paths: dict | None = None,
-               my_view: str = "", wrong_if: str = "") -> dict:
+               my_view: str = "", wrong_if: str = "", at_close: bool = False) -> dict:
     r = res[instrument]; sgn = _sign(instrument, side)
+    if at_close and level is not None:
+        raise SystemExit("use either --level (your fill) or --at-close (that day's close), not both")
     ref = model_level_at(paths, instrument, on or str(date.today()))
     entry = level if level is not None else (ref if ref is not None else r["level_bp"])
     basis = (entry - ref) if ref is not None else 0.0   # your quote vs the model's series at entry
-    tgt, stp = _resolve_levels(r, sgn, entry, target, stop)
+    tgt, stp = _resolve_levels(r, sgn, entry, target, stop)   # checked against the latest close
     rows = load()
     row = {"id": str(1 + max([int(x["id"]) for x in rows], default=0)), "instrument": instrument, "side": side,
            "dv01": f"{dv01:.0f}", "entry_date": on or str(date.today()),
-           "entry_level_bp": f"{entry:.2f}", "thesis": thesis,
+           "entry_level_bp": "" if at_close else f"{entry:.2f}", "thesis": thesis,
            "target_bp": "" if tgt is None else f"{tgt:.2f}", "stop_bp": "" if stp is None else f"{stp:.2f}",
            "expires": expires or "", "basis_bp": f"{basis:.2f}",
            "model_reason": model_reason(r), "my_view": my_view, "wrong_if": wrong_if,
+           "entry_rule": "close" if at_close else "",
            "model_side_at_entry": r["model_side"], "model_edge_at_entry": f"{r['edge']:+.3f}",
            "conviction_at_entry": r["conviction"]["tier"], "exit_date": "", "exit_level_bp": "",
            "realised_pnl": "", "exit_reason": "", "status": "open"}
@@ -154,6 +177,8 @@ def close_trade(res: dict, trade_id: str, level: float | None = None, on: str | 
     row = next((x for x in rows if x["id"] == str(trade_id) and x["status"] == "open"), None)
     if row is None:
         raise SystemExit(f"no open trade with id {trade_id}")
+    if is_pending(row):
+        raise SystemExit(f"trade #{trade_id}'s entry ({row['entry_date']} close) isn't published yet; close it once it is")
     r = res[row["instrument"]]
     lvl = level if level is not None else r["level_bp"] + float(row.get("basis_bp") or 0)
     on = on or str(date.today())
@@ -172,8 +197,10 @@ def check_exits(res: dict, paths: dict) -> list[dict]:
     Fills: target at the target level (resting order), stop at the observed level (gaps
     hurt), expiry at that day's level."""
     rows, closed, marks = load(), [], load_marks()
+    if resolve_entries(rows, paths):
+        save(rows)
     for row in rows:
-        if row["status"] != "open" or row["instrument"] not in INSTRUMENTS:
+        if row["status"] != "open" or row["instrument"] not in INSTRUMENTS or is_pending(row):
             continue
         sgn = _sign(row["instrument"], row["side"])
         tgt = float(row["target_bp"]) if row["target_bp"] else None
@@ -204,7 +231,15 @@ def mark(res: dict, paths: dict | None = None) -> dict:
     open_, closed = [], []
     for row in rows:
         r = res.get(row["instrument"])
-        if row["status"] == "open" and r:
+        if row["status"] == "open" and r and is_pending(row):
+            pd_, px_ = model_point_at(paths, row["instrument"], today) if row["instrument"] in paths else (None, None)
+            open_.append({**row, "pending": True, "level_now": px_ if px_ is not None else r["level_bp"],
+                          "asof": str(pd_)[:10] if pd_ is not None else r["asof"],
+                          "mark_source": f"awaiting the {row['entry_date']} close", "pnl_bp": 0.0, "move_bp": 0.0,
+                          "carry_bp": 0.0, "mtm": 0.0, "carry": 0.0, "model_side_now": r["model_side"],
+                          "conviction_now": r["conviction"]["tier"], "agrees_now": r["model_side"] == row["side"],
+                          "risk_1sigma": r["sigma_bp"] * float(row["dv01"])})
+        elif row["status"] == "open" and r:
             sgn = _sign(row["instrument"], row["side"])
             basis = float(row.get("basis_bp") or 0)
             pd_, px_ = model_point_at(paths, row["instrument"], today) if row["instrument"] in paths else (None, None)
@@ -249,7 +284,7 @@ def text(b: dict) -> str:
         return "MY BOOK: no trades yet. Record one with: python trade.py open IT-DE tightener --dv01 5000 --thesis \"...\""
     for x in b["open"]:
         L.append(f"  #{x['id']:>3s} {x['instrument']:11s} {x['side']:10s} DV01 {float(x['dv01']):>7,.0f}  "
-                 f"entry {float(x['entry_level_bp']):7.1f} ({x['entry_date']})  now {x['level_now']:7.1f} ({x['asof']})  "
+                 f"entry {(format(float(x['entry_level_bp']), '7.1f') if x['entry_level_bp'] else 'pending'):>7s} ({x['entry_date']})  now {x['level_now']:7.1f} ({x['asof']})  "
                  f"MTM {x['mtm'] / 1e3:+7.1f}k  target {x['target_bp'] or '–'} / stop {x['stop_bp'] or '–'}"
                  f"{(' / expires ' + x['expires']) if x['expires'] else ''}  model now: {x['model_side_now']} [{x['conviction_now']}]"
                  f"{'' if x['agrees_now'] else '  <- model disagrees'}")
@@ -270,7 +305,8 @@ def html_section(b: dict, public: bool = False) -> str:
         t = f"{lv('target_bp')} / {lv('stop_bp')}"
         return t + (f" <span class='se'>until {x['expires']}</span>" if x["expires"] else "")
     o = "".join(tr([f"<b>{html.escape(x['instrument'])}</b> {x['side']}",
-                    f"{x['entry_date']}", f"{float(x['entry_level_bp']):.1f}",
+                    f"{x['entry_date']}", (f"{float(x['entry_level_bp']):.1f}" if x['entry_level_bp']
+                                           else f"<span class='se'>{x['entry_date']} close (pending)</span>"),
                     f"{x['level_now']:.1f} <span class='se'>{x['asof']} · {x['mark_source']}</span>",
                     tgt(x), f"<b>{x['pnl_bp']:+.1f} bp</b>",
                     f"{x['mtm'] / 1e3:+.1f}k <span class='se'>@ {float(x['dv01']):,.0f}/bp</span>",
@@ -319,7 +355,7 @@ def to_public(b: dict) -> dict:
 def marketpad_html(res: dict, paths: dict | None = None) -> str:
     """Call log as an HTML table in Marketpad's format: Opened / Call / Thesis / Wrong if… / Status."""
     def call_cell(x):
-        bits = [f"Entry {float(x['entry_level_bp']):+.0f}bp"]
+        bits = [f"Entry {float(x['entry_level_bp']):+.0f}bp" if x["entry_level_bp"] else f"Entry at the {x['entry_date']} close"]
         if x["target_bp"]: bits.append(f"Target {float(x['target_bp']):+.0f}bp")
         if x["stop_bp"]: bits.append(f"Stop {float(x['stop_bp']):+.0f}bp")
         if x["expires"]: bits.append(f"until {x['expires']}")
@@ -337,11 +373,14 @@ def marketpad_html(res: dict, paths: dict | None = None) -> str:
     def status(x):
         if x["status"] == "open":
             o = live.get(x["id"])
+            if o and o.get("pending"):
+                return f"Open · entry pending ({x['entry_date']} close)"
             return (f"Open · now {o['level_now']:+.0f}bp ({o['asof']}) · P&L {o['pnl_bp']:+.1f}bp" if o else "Open")
         moved = _sign(x["instrument"], x["side"]) * (float(x["entry_level_bp"]) - float(x["exit_level_bp"]))
         why = {"target": "target hit", "stop": "stopped out", "expiry": "expired", "manual": "closed"}.get(x["exit_reason"], "closed")
         return f"Closed {x['exit_date']}: {why}, {moved:+.0f}bp {'✓' if moved > 0 else '✗'}"
 
+    live_rows = {o["id"]: o for o in mark(res, paths)["open"]}
     rows = sorted(load(), key=lambda x: x["entry_date"], reverse=True)
     def thesis_cell(x):
         if not (x.get("model_reason") or x.get("my_view")):

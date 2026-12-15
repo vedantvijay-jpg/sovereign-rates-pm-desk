@@ -32,6 +32,8 @@ def main():
     o.add_argument("--target", help="take-profit level in bp, or 'auto'")
     o.add_argument("--stop", help="stop-loss level in bp, or 'auto'")
     o.add_argument("--expires", help="close automatically on this date (YYYY-MM-DD)")
+    o.add_argument("--at-close", action="store_true",
+                   help="entry = that day's real close, filled in automatically once published")
     o.add_argument("--my-view", default="", help="your discretionary reasons (shown separately from the model's)")
     o.add_argument("--wrong-if", default="", help="what would prove the call wrong")
     c = sub.add_parser("close"); c.add_argument("id"); c.add_argument("--level", type=float); c.add_argument("--date")
@@ -44,15 +46,15 @@ def main():
     res, _, paths = pm_results(with_paths=True)
     if a.cmd == "open":
         row = BK.open_trade(res, a.instrument, a.side, a.dv01, a.thesis, a.level, a.date, a.target, a.stop, a.expires, paths,
-                            my_view=a.my_view, wrong_if=a.wrong_if)
+                            my_view=a.my_view, wrong_if=a.wrong_if, at_close=a.at_close)
         r = res[a.instrument]
         print(f"opened #{row['id']}: {row['side']} {row['instrument']} DV01 {float(row['dv01']):,.0f} at "
-              f"{row['entry_level_bp']} bp. Model: {r['model_side']} [{r['conviction']['tier']}, edge {r['edge']:+.2f}σ]"
+              f"{(row['entry_level_bp'] + ' bp') if row['entry_level_bp'] else 'the ' + row['entry_date'] + ' close (pending)'}. Model: {r['model_side']} [{r['conviction']['tier']}, edge {r['edge']:+.2f}σ]"
               + ("" if r["model_side"] == a.side else "  <- you are overriding the model"))
         print(f"1σ 3m risk on this trade ≈ {r['sigma_bp'] * a.dv01 / 1e3:.0f}k"
-              + (f" · target {row['target_bp']} bp (+{abs(float(row['entry_level_bp']) - float(row['target_bp'])) * a.dv01 / 1e3:.0f}k)"
+              + (f" · target {row['target_bp']} bp" + (f" (+{abs(float(row['entry_level_bp']) - float(row['target_bp'])) * a.dv01 / 1e3:.0f}k)" if row["entry_level_bp"] else "")
                  if row["target_bp"] else "")
-              + (f" · stop {row['stop_bp']} bp (-{abs(float(row['entry_level_bp']) - float(row['stop_bp'])) * a.dv01 / 1e3:.0f}k)"
+              + (f" · stop {row['stop_bp']} bp" + (f" (-{abs(float(row['entry_level_bp']) - float(row['stop_bp'])) * a.dv01 / 1e3:.0f}k)" if row["entry_level_bp"] else "")
                  if row["stop_bp"] else "")
               + (f" · expires {row['expires']}" if row["expires"] else ""))
     elif a.cmd == "mark":
