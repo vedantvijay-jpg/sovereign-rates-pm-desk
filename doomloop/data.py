@@ -274,6 +274,17 @@ def on_grid(s: pd.Series | None, idx: pd.DatetimeIndex, limit: int | None = 0) -
     return out if limit == 0 else out.ffill(limit=limit)
 
 
+def on_grid_no_tail(s: pd.Series | None, idx: pd.DatetimeIndex, limit: int = 3) -> pd.Series:
+    """Like on_grid with a forward-fill for holidays, but never past the series' LAST REAL
+    observation. Otherwise a yield that publishes late (e.g. BoE, a day or two behind) gets
+    carried forward and paired with another market's fresh close, giving a spread made of
+    two different days."""
+    out = on_grid(s, idx, limit)
+    if s is not None and len(s.dropna()):
+        out[out.index > s.dropna().index[-1]] = np.nan
+    return out
+
+
 def interp_on_grid(s: pd.Series | None, idx: pd.DatetimeIndex) -> pd.Series:
     """Time-weighted linear interpolation onto `idx`; NaN before the first point,
     held flat after the last (for annual series placed mid-year)."""
@@ -337,9 +348,9 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
     didx = pd.bdate_range("1990-01-01", today)
     D = pd.DataFrame(index=didx)
     for c in C.DAILY_YIELDS:
-        D[f"{c} 10Y"] = on_grid(dy[c], didx, 3)
+        D[f"{c} 10Y"] = on_grid_no_tail(dy[c], didx, 3)
     for k in C.EXTRA_DAILY:
-        D[k] = on_grid(dy[k], didx, 3)
+        D[k] = on_grid_no_tail(dy[k], didx, 3)
     for c, s in ciss.items():
         D[f"CISS {c}"] = on_grid(s, didx, 3)
     for c, tks in C.BANKS.items():
