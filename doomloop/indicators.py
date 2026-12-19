@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import config as C
-from .analytics import diff, rolling, zscore
+from .analytics import _quiet, diff, rolling, zscore
 from .data import Panel
 
 
@@ -155,7 +155,7 @@ def build(P: Panel, inst: Instrument, mon: dict) -> dict[str, np.ndarray]:
         doom = mon["FR"]["score"] - mon["IT"]["score"]
         bsi = mon["FR"]["bsi"] - mon["IT"]["bsi"]
     else:
-        with np.errstate(all="ignore"):
+        with np.errstate(all="ignore"), _quiet():   # all-NaN months -> NaN without warnings
             doom = np.nanmax(np.vstack([mon[c]["score"] for c in src]), 0) if len(src) > 1 else mon[src[0]]["score"]
             bsi = np.nanmean(np.vstack([mon[c]["bsi"] for c in src]), 0) if len(src) > 1 else mon[src[0]]["bsi"]
     c = inst.country

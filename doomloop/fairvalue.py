@@ -26,7 +26,7 @@ import math
 import numpy as np
 
 from . import config as C
-from .analytics import diff
+from .analytics import _quiet, diff
 
 WINDOW, MIN_OBS, REFIT, CV_EVERY, VAL, H = 120, 60, 3, 12, 24, 3
 CV_FOLDS, FOLD_LEN = 4, 12      # rolling-origin CV: 4 consecutive 12-month validation blocks
@@ -72,7 +72,8 @@ def drivers(P, inst, mon: dict) -> dict[str, np.ndarray]:
         if inst.name == "FR-IT":
             d["bank_stress"] = mon["FR"]["bsi"] - mon["IT"]["bsi"]
         else:
-            d["bank_stress"] = np.nanmean(np.vstack([mon[c]["bsi"] for c in src if c in mon]), 0)
+            with _quiet():   # all-NaN months -> NaN (no warning spam)
+                d["bank_stress"] = np.nanmean(np.vstack([mon[c]["bsi"] for c in src if c in mon]), 0)
         short = C.POLICY_PRICING_TENOR[inst.ccy]
         if short not in inst.legs:   # avoid building the instrument out of its own legs
             pol = P["POLICY DE"] if inst.ccy == "EUR" else P[f"POLICY {inst.ccy}"]
@@ -90,9 +91,14 @@ def lasso_cd(X, y, lam, w=None, iters=300, tol=1e-6):
     n, p = X.shape
     G = X.T @ X / n; c = X.T @ y / n
     w = np.zeros(p) if w is None else w.copy()
+    cols = range(p)
+    if C.FIXES.get("lasso_zero_variance"):   # P2: an all-zero (constant) column has no effect -> 0, not 0/0
+        live = np.diag(G) > 1e-12
+        w[~live] = 0.0
+        cols = np.flatnonzero(live)
     for _ in range(iters):
         delta = 0.0
-        for j in range(p):
+        for j in cols:
             rho = c[j] - G[j] @ w + G[j, j] * w[j]
             new = np.sign(rho) * max(abs(rho) - lam, 0.0) / G[j, j]
             delta = max(delta, abs(new - w[j])); w[j] = new

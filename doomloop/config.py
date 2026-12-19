@@ -151,3 +151,54 @@ EPU = {"IT": ("Europe", "Italy_News_Index"), "FR": ("Europe", "France_News_Index
        "ES": ("Europe", "Spain_News_Index"), "DE": ("Europe", "Germany_News_Index"),
        "UK": ("Europe", "UK_News_Index"), "US": ("US", "News_Based_Policy_Uncert_Index"),
        "JP": ("Japan", "News-based Economic Policy Uncertainty Index")}
+
+# ---------------------------------------------------------------- pipeline settings
+# Fetching, caching, alignment and validation knobs that used to be hard-coded in data.py.
+# Changing any of the ALIGNMENT values below changes model output: review before editing.
+PANEL_START = "1990-01-01"
+HTTP_TIMEOUT = (10, 90)            # seconds: (connect, read) for requests
+CURL_TIMEOUT = 120                 # seconds, curl fallback
+FETCH_RETRIES = 3                  # attempts per URL, exponential back-off 1s, 2s, 4s
+CACHE_HOURS = 12                   # raw downloads and built panels are reused for this long
+MAX_STALE_CACHE_DAYS = 7           # a failed download may fall back to a cached copy at most this old
+USER_AGENT = "Mozilla/5.0 (research script)"
+FETCH_WORKERS = 8                  # parallel downloads
+
+# forward-fill limits (in steps of the target grid: business days or months)
+FFILL = {
+    "daily_yield": 0,      # never: spreads only on days both markets have a real close
+    "ciss": 3, "global_risk": 3, "bank_px": 5,           # business days
+    "unemp": 3, "cpi": 3, "policy_oecd": 8, "policy_override": 2,
+    "ecb_monthly": 2, "epu": 2,                          # months
+}
+BANK_RET_MASK = 0.5        # daily bank returns with |r| > this are discarded as bad ticks
+SPLICE_MONTHS = 12         # overlap used to measure the ECB vs Bundesbank level gap
+SPLICE_MIN_OVERLAP = 6
+
+# freshness of the built panels: warn when the newest real daily close is older than this
+MAX_DAILY_AGE_BDAYS = 4
+
+# ---------------------------------------------------------------- proposed output-changing fixes
+# Each fix below changes model output. All are OFF (= the current, published behaviour) until
+# approved; see the Stage 3 review for the before/after of each. Flip one to True to apply it.
+FIXES = {
+    "bank_reversal_filter": False,  # P1: drop bad prints by spike-and-reversal, keep genuine big moves
+    "lasso_zero_variance": False,   # P2: a constant driver in a CV fold gets coefficient 0 (not NaN)
+    "eo_step": False,               # P3: annual OECD EO values held flat from their mid-year stamp
+    "release_lags": False,          # P4: monthly macro stamped at the month it was PUBLISHED
+}
+# P1 settings
+SPIKE_RET = 0.40        # a daily move this large is a candidate bad print ...
+SPIKE_REVERT_DAYS = 5   # ... if the price returns to within ...
+SPIKE_REVERT_TOL = 0.05 # ... 5% of its pre-spike level within 5 trading days
+MAX_DAILY_GAIN = 3.0    # +300% in a day is never genuine for these banks
+# P4: publication lag in months (reference month m first usable in the row for month m + lag,
+# where a monthly row means "as of the end of that month"). Market data (yields, CISS, VIX,
+# MOVE, banks, 3M rates, Bank Rate, T-bill) is known at month end: lag 0.
+RELEASE_LAG = {
+    "UNEMP": {"default": 1, "UK": 2, "GR": 2},   # UK LFS ~6 weeks after the 3-month period; ELSTAT ~2 months
+    "CPI": {"default": 1},                       # national CPI/HICP final mid next month
+    "ECB_BSI": {"default": 2},                   # bank holdings/assets: ~28 working days -> month m+2
+    "TARGET2": {"default": 2},
+    "EPU": {"default": 1},                       # published early in the following month
+}

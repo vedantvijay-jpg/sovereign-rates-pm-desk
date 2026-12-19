@@ -60,7 +60,8 @@ def rolling_beta(y, x, w, min_periods=None):
 
 
 def zscore(x, w, min_periods=None):
-    return (x - rolling(x, w, "mean", min_periods)) / rolling(x, w, "std", min_periods)
+    with np.errstate(invalid="ignore", divide="ignore"):   # 0/0 in empty windows -> NaN (masked anyway)
+        return (x - rolling(x, w, "mean", min_periods)) / rolling(x, w, "std", min_periods)
 
 
 def diff(x, k=1):

@@ -19,7 +19,12 @@ def price_paths(M, D) -> dict:
 
 
 def pm_results(refresh: bool = False, with_paths: bool = False):
-    warnings.filterwarnings("ignore", category=RuntimeWarning)
+    with warnings.catch_warnings():   # numpy all-NaN-window warnings, scoped to this call only
+        warnings.simplefilter("ignore", category=RuntimeWarning)
+        return _pm_results(refresh, with_paths)
+
+
+def _pm_results(refresh: bool, with_paths: bool):
     M, D = load(refresh=refresh)
     T.calibrate_bank_book(M)
     mon = A.monitor_all(M)

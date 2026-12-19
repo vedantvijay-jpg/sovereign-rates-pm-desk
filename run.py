@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import logging
 from dataclasses import replace
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from doomloop import dashboard as V
 from doomloop import ev as E
 from doomloop import indicators as I
 from doomloop import book as BK
+from doomloop import logs
 from doomloop import checks as CK
 from doomloop import freshness as FR
 from doomloop import pm_sheet as PM
@@ -116,17 +118,21 @@ def main():
     ap.add_argument("--no-feedback", action="store_true")
     ap.add_argument("--web", action="store_true",
                     help="also write site/ for publishing (Plotly from CDN; no private views or trades)")
+    ap.add_argument("-v", "--verbose", action="store_true", help="debug logging (every download attempt)")
+    ap.add_argument("-q", "--quiet", action="store_true", help="warnings and errors only")
     a = ap.parse_args()
+    logs.setup(a.verbose, a.quiet)
+    log = logging.getLogger("run")
 
-    print("1/6 data")
+    log.info("1/6 data")
     M, D = load(refresh=a.refresh)
     S = A.spreads(M)
-    print("2/6 doom-loop monitor")
+    log.info("2/6 doom-loop monitor")
     T.calibrate_bank_book(M)
     mon = A.monitor_all(M)
-    print("3/6 shock transmission (VAR + bootstrap)")
+    log.info("3/6 shock transmission (VAR + bootstrap)")
     trans = {c: T.fit_transmission(M, c) for c in C.COUNTRIES}
-    print("4/6 stress tests")
+    log.info("4/6 stress tests")
     sm = T.StressModel.fit(M)
     scen = dict(T.MACRO_SCENARIOS)
     if a.scenario:
@@ -136,7 +142,7 @@ def main():
         stress = T.run_stress(M, sm, trans, {"Custom: " + a.scenario: scen["Custom: " + a.scenario]},
                               feedback=not a.no_feedback) + stress
 
-    print("5/6 paper trading")
+    log.info("5/6 paper trading")
     bt = []
     Pm = B.Params()
     for name, c in (("IT-DE", "IT"), ("FR-DE", "FR")):
@@ -154,10 +160,10 @@ def main():
     for r in bt:
         upd = B.PaperBook(ROOT / "ledger" / f"{r.name.split()[0]}.json").update(r)
         mk = upd["mark"]
-        print(f"   {r.name:16s} {mk['position']:9s} spread {mk['spread_bp']:7.1f}bp z {mk['z']:+.2f} "
+        log.info(f"   {r.name:16s} {mk['position']:9s} spread {mk['spread_bp']:7.1f}bp z {mk['z']:+.2f} "
               f"Sharpe {r.metrics['Sharpe']:+.2f}  new trades booked: {len(upd['new_trades'])}")
 
-    print("6/6 PM decision sheet + dashboard")
+    log.info("6/6 PM decision sheet + dashboard")
     ind = I.build_all(M, mon)
     res, meta = E.analyse_all(ind, M.dates, stress)
     views = {} if a.web else PM.load_views()   # never publish private views
@@ -171,7 +177,7 @@ def main():
     out = ROOT / "output"; out.mkdir(exist_ok=True)
     heat = PM.ic_heatmap(res).to_html(full_html=False, include_plotlyjs=False, config={"displaylogo": False})
     fresh = FR.check()
-    print(FR.text(fresh))
+    (log.warning if fresh["late"] else log.info)(FR.text(fresh))
     meta["freshness"] = {"built": fresh["built"], "late": fresh["late"]}
     meta["doom"] = {c: {"name": C.NAMES[c], "score": _last(M.dates, mon[c]["score"])[1],
                         "regime": A.regime(_last(M.dates, mon[c]["score"])[1]),
@@ -188,7 +194,7 @@ def main():
     meta["book"] = BK.to_public(bk)
     print(BK.text(bk))
     chk = CK.run_checks(M, D, res, price_paths(M, D))
-    print(CK.text(chk))
+    (log.error if chk["failures"] else log.warning if chk["warnings"] else log.info)(CK.text(chk))
     meta["checks"] = {"passed": chk["passed"], "failures": chk["failures"], "warnings": chk["warnings"]}
     ctx["fresh_table"] = ctx.get("fresh_table", "") + CK.html(chk)
     (out / "pm_sheet.json").write_text(PM.to_json(res, views, meta))

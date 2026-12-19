@@ -19,6 +19,7 @@ The entry level defaults to the latest level in the model (monthly for euro spre
 import argparse
 
 from doomloop import book as BK
+from doomloop import logs
 from doomloop.indicators import INSTRUMENTS
 from doomloop.pipeline import pm_results
 
@@ -26,6 +27,7 @@ from doomloop.pipeline import pm_results
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    logs.setup(quiet=True)   # only warnings/errors (stale or failed sources) on stderr
     o = sub.add_parser("open"); o.add_argument("instrument"); o.add_argument("side")
     o.add_argument("--dv01", type=float, required=True, help="risk per bp, in currency")
     o.add_argument("--thesis", default=""); o.add_argument("--level", type=float); o.add_argument("--date")

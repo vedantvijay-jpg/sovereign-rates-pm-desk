@@ -9,13 +9,11 @@
 Your standing views live in views.toml (see views.example.toml); --view/--weight override them.
 """
 import argparse
-import warnings
-
-warnings.filterwarnings("ignore", category=RuntimeWarning)
 
 from doomloop import analytics as A
 from doomloop import config as C
 from doomloop import ev as E
+from doomloop import logs
 from doomloop import indicators as I
 from doomloop import pm_sheet as PM
 from doomloop import transmission as T
@@ -29,7 +27,9 @@ def main():
     ap.add_argument("--weight", type=float, default=None, help="weight on your view, 0-1 (default 0.5)")
     ap.add_argument("--refresh", action="store_true")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args()
+    logs.setup(a.verbose, quiet=not a.verbose)
     if a.list:
         print("\n".join(I.INSTRUMENTS)); return
     if a.instrument and a.instrument not in I.INSTRUMENTS:
