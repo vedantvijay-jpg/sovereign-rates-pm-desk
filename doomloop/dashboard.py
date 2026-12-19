@@ -451,7 +451,7 @@ but a doom-loop override flips it to a widener when bank stress is high, co-move
 <p><b>Data.</b> Monthly 10Y yields for Italy, France, Spain, Portugal, Greece and Germany: ECB long-term convergence yields. There is no free daily BTP/OAT feed, so euro spreads are monthly averages.
 Daily yields: the official US Treasury par yield curve, Bank of England nominal zero-coupon yields, Bundesbank, and Japan Ministry of Finance JGB yields.
 Policy rates: BoE Bank Rate, the US 3-month T-bill, and the OECD 3-month interbank rate (euro area, Japan). Inflation: ECB/Eurostat HICP (euro area) and OECD CPI (UK, US, Japan).
-Unemployment: OECD. Debt/GDP, deficit/GDP and real GDP: OECD Economic Outlook annual figures, interpolated (the current year is a projection).
+Unemployment: OECD. Debt/GDP, deficit/GDP and real GDP: OECD Economic Outlook annual figures, each held from mid-year (the current year is a projection). Monthly macro data enter in the month they are published (unemployment and CPI one month after the reference month, ECB bank and TARGET2 data two).
 Bank home bias and TARGET2 balances: ECB statistical data warehouse. Systemic stress: ECB CISS.</p>
 <p><b>Attribution.</b> Economic Policy Uncertainty indices: Baker, S.R., Bloom, N. and Davis, S.J. (2016), "Measuring Economic Policy Uncertainty", <i>Quarterly Journal of Economics</i> 131(4), data from policyuncertainty.com.
 Bank equity baskets, VIX and the ICE BofA MOVE index are sourced via Yahoo Finance and appear here only as derived statistics (stress z-scores and deviations from 5-year means), not as raw prices.

@@ -234,9 +234,8 @@ def yahoo(ticker: str) -> pd.Series:
     ts = pd.to_datetime(np.array(r["timestamp"]) + r["meta"].get("gmtoffset", 0), unit="s")
     q = r["indicators"]
     px = q.get("adjclose", [{}])[0].get("adjclose")
-    if not px:  # unadjusted closes: splits/dividends NOT handled
-        log.warning("%s: Yahoo returned no adjusted close; using raw close (splits not adjusted)", ticker)
-        px = q["quote"][0]["close"]
+    if not px:  # raw closes would let unadjusted splits through as fake crashes: refuse loudly
+        raise DataError(f"Yahoo {ticker}: no split/dividend-adjusted close in the response")
     return _clean(pd.Series(px, index=ts, dtype=float), ticker)
 
 
@@ -359,29 +358,16 @@ def splice_tail(monthly_src: pd.Series, daily_mean: pd.Series, n: int = C.SPLICE
     return out, gap
 
 
-def interp_on_grid(s: pd.Series | None, idx: pd.DatetimeIndex) -> pd.Series:
-    """Time-weighted linear interpolation onto `idx`; NaN before the first point,
-    held flat after the last (for annual series placed mid-year)."""
-    if s is None:
-        return pd.Series(np.nan, index=idx)
-    u = s.reindex(s.index.union(idx)).interpolate(method="time", limit_area="inside")
-    out = u.reindex(idx)
-    out[idx > s.index[-1]] = s.iloc[-1]
-    return out
-
-
 def step_on_grid(s: pd.Series | None, idx: pd.DatetimeIndex) -> pd.Series:
-    """Hold each observation flat from its own date until the next one (no interpolation toward
-    a later value). Used for annual series when FIXES['eo_step'] is on."""
+    """Hold each observation flat from its own date until the next one. Used for annual OECD EO
+    series: interpolating toward next year's value would use a figure not yet known."""
     if s is None:
         return pd.Series(np.nan, index=idx)
     return s.reindex(s.index.union(idx)).ffill().reindex(idx)
 
 
 def release_lag(group: str, c: str) -> int:
-    """Publication lag in months for a monthly macro series (0 unless FIXES['release_lags'])."""
-    if not C.FIXES.get("release_lags"):
-        return 0
+    """Publication lag in months for a monthly macro series (config.RELEASE_LAG)."""
     lags = C.RELEASE_LAG[group]
     return int(lags.get(c, lags["default"]))
 
@@ -407,18 +393,14 @@ def basket_index(prices: list[pd.Series], idx: pd.DatetimeIndex) -> pd.Series:
     if not live:
         return pd.Series(np.nan, index=idx)
     px = pd.concat([on_grid(p, idx, C.FFILL["bank_px"]) for p in live], axis=1)
-    if C.FIXES.get("bank_reversal_filter"):
-        rets = filter_bad_prints(px)
-    else:
-        rets = px.pct_change(fill_method=None)
-        rets = rets.mask(rets.abs() > C.BANK_RET_MASK)   # bad ticks / unadjusted splits
+    rets = filter_bad_prints(px)                 # bad prints removed, genuine big moves kept
     avg = rets.mean(axis=1)                     # skips NaN per day
     started = avg.notna().cumsum() > 0
     return (100 * (1 + avg.fillna(0)).cumprod()).where(started)
 
 
 def filter_bad_prints(px: pd.DataFrame) -> pd.DataFrame:
-    """Daily returns with bad prints removed (P1, FIXES['bank_reversal_filter']).
+    """Daily returns with bad prints removed.
 
     A bad print is a jump of >= SPIKE_RET that the price undoes (back within SPIKE_REVERT_TOL of
     the pre-jump level) within SPIKE_REVERT_DAYS: every return in that round trip is dropped, so
@@ -536,14 +518,15 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
         M[f"BANKS {c}"] = monthly(D[f"BANKS {c}"], "last").reindex(midx)
         M[f"BANKVOL {c}"] = realised_vol_monthly(D[f"BANKS {c}"]).reindex(midx)
 
-    # macro: monthly series ffilled; annual EO series interpolated between mid-years.
+    # macro: monthly series placed at their publication month and ffilled; annual EO series
+    # held flat from mid-year.
     # Annual EO values for the current year are projections -> used only up to today.
     year_end = pd.Timestamp(f"{today.year}-12-31")
-    annual = step_on_grid if C.FIXES.get("eo_step") else interp_on_grid
+    annual = step_on_grid   # annual EO values held flat from their mid-year stamp
     get = lambda key, c: (mac.get(key) or {}).get(c)
     for c in C.MACRO_COUNTRIES:
         M[f"UNEMP {c}"] = released(get("unemp", c), midx, release_lag("UNEMP", c), F["unemp"])
-        # short rate: OECD 3M interbank (publication lags a few months -> bridge 8m)
+        # short rate: OECD 3M interbank (a monthly-average market rate: known at month end)
         M[f"POLICY {c}"] = on_grid(get("short", c), midx, F["policy_oecd"])
         ov = get("policy_override", c)
         if ov is not None:  # official series (BoE Bank Rate, 3M T-bill), monthly average

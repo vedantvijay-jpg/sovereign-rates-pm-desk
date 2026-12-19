@@ -118,12 +118,18 @@ def test_monthly_resample_causal_for_complete_months():
     pd.testing.assert_series_equal(early, late[:"2026-02-01"])
 
 
-@pytest.mark.xfail(strict=True, reason="KNOWN LOOK-AHEAD V3 (Stage 2): annual OECD Economic Outlook values are "
-                                       "interpolated between mid-years, so adding next year's value changes earlier "
-                                       "months. Fix proposed in Stage 3 (P3), awaiting approval.")
-def test_annual_interpolation_causal():
+def test_annual_values_causal():
+    """Stage 2 V3: annual OECD EO values used to be interpolated toward next year's figure."""
     s = pd.Series([100.0, 112.0], index=pd.to_datetime(["2020-07-01", "2021-07-01"]))
     g = pd.date_range("2020-07-01", "2021-07-01", freq="MS")
-    early = DT.interp_on_grid(s.iloc[:1], g); late = DT.interp_on_grid(s, g)
-    # as of Jan 2021 only the 2020 figure exists -> 100; with 2021 added it becomes 106
-    assert early.loc["2021-01-01"] == late.loc["2021-01-01"]
+    early = DT.step_on_grid(s.iloc[:1], g); late = DT.step_on_grid(s, g)
+    pd.testing.assert_series_equal(early[:"2021-06-01"], late[:"2021-06-01"])
+
+
+def test_release_lags_causal():
+    """Stage 2 V1: a reference month's value appears only from its publication month."""
+    idx = pd.date_range("2020-01-01", "2021-12-01", freq="MS")
+    s = pd.Series(np.arange(24.0), index=idx)
+    lag = DT.release_lag("TARGET2", "IT")
+    early, late = DT.released(s[:"2020-12-01"], idx, lag, 2), DT.released(s, idx, lag, 2)
+    pd.testing.assert_series_equal(early[:"2021-02-01"], late[:"2021-02-01"])

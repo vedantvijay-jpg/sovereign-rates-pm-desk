@@ -125,17 +125,14 @@ def test_stale_cache_used_only_within_limit(raw, monkeypatch, caplog):
         DT._get(url)
 
 
-def test_yahoo_error_and_unadjusted_fallback(monkeypatch, caplog):
+def test_yahoo_error_and_local_dates(monkeypatch):
     monkeypatch.setattr(DT, "_get", lambda url: json.dumps({"chart": {"result": None, "error": {"code": "Not Found"}}}))
     with pytest.raises(DataError, match="Not Found"):
         DT.yahoo("NOPE")
-    body = {"chart": {"result": [{"timestamp": [1767610800, 1767697200], "meta": {"gmtoffset": -18000},
-                                  "indicators": {"quote": [{"close": [10.0, 11.0]}]}}]}}
-    monkeypatch.setattr(DT, "_get", lambda url: json.dumps(body))
-    with caplog.at_level(logging.WARNING):
-        s = DT.yahoo("RAW")
-    assert list(s) == [10.0, 11.0] and "no adjusted close" in caplog.text
-    assert list(s.index) == [pd.Timestamp("2026-01-05"), pd.Timestamp("2026-01-06")]   # local dates
+    monkeypatch.setattr(DT, "_get", lambda url: _yahoo_body([10.0, 11.0], [10.0, 11.0]))
+    s = DT.yahoo("OK")
+    assert list(s) == [10.0, 11.0]
+    assert list(s.index) == [pd.Timestamp("2026-01-05"), pd.Timestamp("2026-01-06")]   # UTC + offset -> local dates
 
 
 def test_pmap_records_failures():
@@ -173,34 +170,35 @@ def test_indicators_survive_all_nan_column_and_gaps(synth_full):
     assert np.isfinite(d["value"][-1]) and np.isfinite(d["trend"][-1])   # recovers after the gap
 
 
-# ---------------------------------------------------------------- stock splits in the bank basket
-def _two_stocks(a_vals):
-    idx = pd.bdate_range("2026-01-05", periods=len(a_vals))
-    a = pd.Series(a_vals, index=idx)
-    b = pd.Series(np.linspace(50, 51.5, len(a_vals)), index=idx)
-    return a, b, idx
+# ---------------------------------------------------------------- stock splits
+def _yahoo_body(close, adj):
+    ind = {"quote": [{"close": close}]}
+    if adj is not None:
+        ind["adjclose"] = [{"adjclose": adj}]
+    ts = [1767610800 + 86400 * i for i in range(len(close))]
+    return json.dumps({"chart": {"result": [{"timestamp": ts, "meta": {"gmtoffset": -18000}, "indicators": ind}]}})
 
 
-def test_unadjusted_3for1_split_is_masked():
-    a, b, idx = _two_stocks([100.0, 102.0, 34.0, 34.5])      # -66.7% overnight: a split, not a crash
-    out = DT.basket_index([a, b], idx)
-    assert out.iloc[-1] / out.iloc[1] > 0.95                 # basket barely moves
+def test_split_handled_by_adjusted_close(monkeypatch):
+    raw = [100.0, 102.0, 51.0, 52.0]             # 2-for-1 split on day 3: raw close halves
+    adj = [50.0, 51.0, 51.0, 52.0]               # adjusted history: no jump
+    monkeypatch.setattr(DT, "_get", lambda url: _yahoo_body(raw, adj))
+    s = DT.yahoo("SPLIT")
+    assert s.pct_change().abs().max() < 0.03
 
 
-@pytest.mark.xfail(strict=True, reason="KNOWN BUG B5: an unadjusted 2-for-1 split is exactly -50%, which passes the "
-                                       "'|r| > 0.5' mask, so it shows up as a -25% basket crash. Only reachable when Yahoo has no "
-                                       "adjusted close (now logged as a warning). Unresolved: see Stage 3 report.")
-def test_unadjusted_2for1_split_is_masked():
-    a, b, idx = _two_stocks([100.0, 102.0, 51.0, 52.0])
-    out = DT.basket_index([a, b], idx)
-    assert out.iloc[-1] / out.iloc[1] > 0.95
+def test_unadjusted_prices_refused(monkeypatch):
+    """Without an adjusted close a split would look like a -50% crash, so the ticker is refused
+    (logged, recorded as a failed source) rather than silently used."""
+    monkeypatch.setattr(DT, "_get", lambda url: _yahoo_body([100.0, 102.0, 51.0], None))
+    with pytest.raises(DataError, match="adjusted"):
+        DT.yahoo("RAW")
 
 
-@pytest.mark.xfail(strict=True, reason="KNOWN BUG B1 (ETE.AT): a bad print that spikes +53% and reverts next day "
-                                       "loses only the spike to the mask; the -35% reversal is kept. Fix proposed (P1).")
 def test_bad_print_spike_and_reversal_leaves_no_trace():
-    a, b, idx = _two_stocks([100.0, 100.0, 154.0, 101.0, 101.0])
+    idx = pd.bdate_range("2026-01-05", periods=5)
+    a = pd.Series([100.0, 100.0, 154.0, 101.0, 101.0], index=idx)   # Stage 2 B1 (ETE.AT holiday prints)
+    b = pd.Series(np.linspace(50, 51.5, 5), index=idx)
     out = DT.basket_index([a, b], idx)
-    # true moves: A +1% overall, B +3% overall -> the basket should end within a few % of its start,
-    # not ~17% lower as it does when the -34% reversal is kept
+    # true moves: A +1% overall, B +3% overall -> the basket ends a few % up, not ~17% down
     assert abs(out.iloc[-1] / out.iloc[1] - 1) < 0.05

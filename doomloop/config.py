@@ -168,31 +168,23 @@ FETCH_WORKERS = 8                  # parallel downloads
 FFILL = {
     "daily_yield": 0,      # never: spreads only on days both markets have a real close
     "ciss": 3, "global_risk": 3, "bank_px": 5,           # business days
-    "unemp": 3, "cpi": 3, "policy_oecd": 8, "policy_override": 2,
+    "unemp": 3, "cpi": 3, "policy_oecd": 3, "policy_override": 2,
     "ecb_monthly": 2, "epu": 2,                          # months
 }
-BANK_RET_MASK = 0.5        # daily bank returns with |r| > this are discarded as bad ticks
 SPLICE_MONTHS = 12         # overlap used to measure the ECB vs Bundesbank level gap
 SPLICE_MIN_OVERLAP = 6
 
 # freshness of the built panels: warn when the newest real daily close is older than this
 MAX_DAILY_AGE_BDAYS = 4
 
-# ---------------------------------------------------------------- proposed output-changing fixes
-# Each fix below changes model output. All are OFF (= the current, published behaviour) until
-# approved; see the Stage 3 review for the before/after of each. Flip one to True to apply it.
-FIXES = {
-    "bank_reversal_filter": False,  # P1: drop bad prints by spike-and-reversal, keep genuine big moves
-    "lasso_zero_variance": False,   # P2: a constant driver in a CV fold gets coefficient 0 (not NaN)
-    "eo_step": False,               # P3: annual OECD EO values held flat from their mid-year stamp
-    "release_lags": False,          # P4: monthly macro stamped at the month it was PUBLISHED
-}
-# P1 settings
+# ---------------------------------------------------------------- data-cleaning and timing rules
+# (approved in the Stage 3 review; each changes model output if edited)
+# bank bad-print filter (data.filter_bad_prints)
 SPIKE_RET = 0.40        # a daily move this large is a candidate bad print ...
 SPIKE_REVERT_DAYS = 5   # ... if the price returns to within ...
 SPIKE_REVERT_TOL = 0.05 # ... 5% of its pre-spike level within 5 trading days
 MAX_DAILY_GAIN = 3.0    # +300% in a day is never genuine for these banks
-# P4: publication lag in months (reference month m first usable in the row for month m + lag,
+# publication lag in months (reference month m first usable in the row for month m + lag,
 # where a monthly row means "as of the end of that month"). Market data (yields, CISS, VIX,
 # MOVE, banks, 3M rates, Bank Rate, T-bill) is known at month end: lag 0.
 RELEASE_LAG = {

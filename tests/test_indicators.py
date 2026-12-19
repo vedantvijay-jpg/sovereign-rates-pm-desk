@@ -150,14 +150,13 @@ def test_basket_index_equal_weight():
     np.testing.assert_allclose(DT.basket_index([a, b], idx), [nan, 102.5, 107.625])
 
 
-def test_interp_on_grid_inside_and_flat_tail():
+def test_step_on_grid_holds_annual_values():
     s = pd.Series([100.0, 112.0], index=pd.to_datetime(["2020-07-01", "2021-07-01"]))
     g = pd.date_range("2020-05-01", "2021-09-01", freq="MS")
-    out = DT.interp_on_grid(s, g)
-    assert np.isnan(out.loc["2020-05-01"])
-    # 1 Jan 2021 is 184 of 365 days from 1 Jul 2020 -> 100 + 12*184/365 = 106.05
-    assert out.loc["2021-01-01"] == pytest.approx(100 + 12 * 184 / 365)
-    assert out.loc["2021-09-01"] == 112.0               # held flat after the last point
+    out = DT.step_on_grid(s, g)
+    assert np.isnan(out.loc["2020-05-01"])              # nothing before the first figure
+    assert out.loc["2021-01-01"] == 100.0               # 2020 figure until the 2021 one is stamped
+    assert out.loc["2021-09-01"] == 112.0
 
 
 def test_on_grid_ffill_limit():

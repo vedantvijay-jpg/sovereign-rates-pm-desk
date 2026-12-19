@@ -91,11 +91,9 @@ def lasso_cd(X, y, lam, w=None, iters=300, tol=1e-6):
     n, p = X.shape
     G = X.T @ X / n; c = X.T @ y / n
     w = np.zeros(p) if w is None else w.copy()
-    cols = range(p)
-    if C.FIXES.get("lasso_zero_variance"):   # P2: an all-zero (constant) column has no effect -> 0, not 0/0
-        live = np.diag(G) > 1e-12
-        w[~live] = 0.0
-        cols = np.flatnonzero(live)
+    live = np.diag(G) > 1e-12      # an all-zero (constant) column has no effect: coefficient 0, not 0/0
+    w[~live] = 0.0
+    cols = np.flatnonzero(live)
     for _ in range(iters):
         delta = 0.0
         for j in cols:
