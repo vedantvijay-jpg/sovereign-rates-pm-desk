@@ -21,7 +21,8 @@ from .indicators import INSTRUMENTS
 
 ROOT = Path(__file__).resolve().parent.parent
 BLOTTER = ROOT / "ledger" / "trades.csv"
-MARKS = ROOT / "ledger" / "marks.csv"     # your own quotes: id,date,level_bp
+MARKS = ROOT / "ledger" / "marks.csv"     # quotes: id,date,level_bp,source,auto
+MARK_FIELDS = ["id", "date", "level_bp", "source", "auto"]
 CORRECTIONS = ROOT / "ledger" / "corrections.csv"   # id,field,old,new,date,type,reason
 FIELDS = ["id", "instrument", "side", "dv01", "entry_date", "entry_level_bp", "thesis",
           "target_bp", "stop_bp", "expires", "basis_bp",
@@ -49,13 +50,16 @@ def save(rows: list[dict]):
 
 
 def load_marks() -> dict:
-    """Manual marks (your own quotes, on the same basis as your entry), by trade id."""
+    """Quotes on the entry's basis, by trade id, oldest first: (date, level, auto, source).
+    auto=True marks come from the scheduled source fetch; they move the mark but never close a call."""
     out = {}
     if MARKS.exists():
         with open(MARKS, newline="") as f:
             for r in csv.DictReader(f):
-                out.setdefault(r["id"], []).append((np.datetime64(r["date"][:10]), float(r["level_bp"])))
-    return {k: sorted(v) for k, v in out.items()}
+                out.setdefault(r["id"], []).append((np.datetime64(r["date"][:10]), float(r["level_bp"]),
+                                                    (r.get("auto") or "").strip().lower() in ("1", "true", "yes"),
+                                                    r.get("source") or ""))
+    return {k: sorted(v, key=lambda m: m[0]) for k, v in out.items()}
 
 
 def load_corrections() -> dict:
@@ -101,13 +105,21 @@ def uncommitted_changes(rows: list | None = None) -> list[str]:
     return msgs
 
 
-def add_mark(trade_id: str, level: float, on: str | None = None):
-    new = not MARKS.exists()
+def add_mark(trade_id: str, level: float, on: str | None = None, source: str = "", auto: bool = False):
+    """Append a mark. Existing rows are never changed; an old 3-column file gets the new
+    (empty) source/auto columns added to its header and rows, values untouched."""
     MARKS.parent.mkdir(parents=True, exist_ok=True)
-    with open(MARKS, "a", newline="") as f:
-        w = csv.writer(f)
-        if new: w.writerow(["id", "date", "level_bp"])
-        w.writerow([trade_id, on or str(date.today()), f"{level:.2f}"])
+    rows = []
+    if MARKS.exists():
+        with open(MARKS, newline="") as f:
+            rows = [{k: r.get(k, "") or "" for k in MARK_FIELDS} for r in csv.DictReader(f)]
+    on = on or str(date.today())
+    if any(r["id"] == str(trade_id) and r["date"][:10] == on[:10] for r in rows):
+        raise SystemExit(f"call #{trade_id} already has a mark on {on[:10]}: replacing it needs a dated correction")
+    rows.append({"id": str(trade_id), "date": on[:10], "level_bp": f"{level:.2f}", "source": source,
+                 "auto": "1" if auto else ""})
+    with open(MARKS, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=MARK_FIELDS); w.writeheader(); w.writerows(rows)
 
 
 def model_point_at(paths: dict, inst: str, on: str):
@@ -156,7 +168,7 @@ def quoted_path(row: dict, paths: dict, marks: dict):
         if _is_monthly(d):
             d = _month_end(d)
         pts += list(zip(d, x + basis))
-    pts += marks.get(row["id"], [])
+    pts += [(m[0], m[1]) for m in marks.get(row["id"], []) if not m[2]]   # automatic marks never trigger an exit
     pts.sort(key=lambda p: p[0])
     return pts
 
@@ -331,7 +343,7 @@ def mark(res: dict, paths: dict | None = None) -> dict:
     """Auto-exit (target/stop/expiry), mark open trades to market, summarise the book."""
     auto = check_exits(res, paths) if paths else []
     rows, today, marks = load(), str(date.today()), load_marks()
-    open_, closed = [], []
+    open_, closed, alerts = [], [], []
     for row in rows:
         r = res.get(row["instrument"])
         if row["status"] == "open" and r and is_pending(row):
@@ -350,8 +362,17 @@ def mark(res: dict, paths: dict | None = None) -> dict:
                                < np.timedelta64(20, "D") else str(pd_)[:7], "model") if px_ is not None
                               else (r["level_bp"] + basis, r["asof"], "model"))
             mk = [m for m in marks.get(row["id"], []) if str(m[0])[:10] >= asof[:10]]
-            if mk:   # your own quote is at least as recent as the model's data
-                now, asof, src = mk[-1][1], str(mk[-1][0])[:10], "your mark"
+            if mk:   # a quote at least as recent as the model's data
+                now, asof, src = mk[-1][1], str(mk[-1][0])[:10], ("auto mark" if mk[-1][2] else "your mark")
+                if mk[-1][2]:
+                    tg = float(row["target_bp"]) if row["target_bp"] else None
+                    st = float(row["stop_bp"]) if row["stop_bp"] else None
+                    if st is not None and sgn * (now - st) >= 0:
+                        alerts.append(f"call #{row['id']} {row['instrument']}: automatic mark {now:.1f} on {asof} is at or "
+                                      f"through the stop {st:g}. Not closed automatically: decide whether to close.")
+                    elif tg is not None and sgn * (tg - now) >= 0:
+                        alerts.append(f"call #{row['id']} {row['instrument']}: automatic mark {now:.1f} on {asof} reached "
+                                      f"the target {tg:g}. Not closed automatically: decide whether to close.")
             pending = asof[:7] < row["entry_date"][:7]   # no data since entry yet
             if pending:
                 now = float(row["entry_level_bp"])
@@ -384,7 +405,7 @@ def mark(res: dict, paths: dict | None = None) -> dict:
         p = np.array([x["pnl"] for x in xs])
         return {"n": len(p), "hit": float((p > 0).mean() * 100) if len(p) else None,
                 "total": float(p.sum()) if len(p) else 0.0}
-    return {"auto_closed": auto, "uncommitted": uncommitted_changes(rows), "open": open_, "closed": closed, "open_mtm": float(sum(x["mtm"] for x in open_)),
+    return {"auto_closed": auto, "uncommitted": uncommitted_changes(rows), "alerts": alerts, "open": open_, "closed": closed, "open_mtm": float(sum(x["mtm"] for x in open_)),
             "open_risk": float(np.sqrt(sum(x["risk_1sigma"] ** 2 for x in open_))),
             "closed_all": stats(closed), "closed_agreed": stats([x for x in closed if x["agreed"]]),
             "closed_overrode": stats([x for x in closed if not x["agreed"]])}
@@ -465,11 +486,20 @@ def to_public(b: dict) -> dict:
                                        for c in corr.get(x["id"], [])]}
     return {"open": [{**{k: x[k] for k in keep}, **extra(x),
                       "level_now": x["level_now"], "asof": x["asof"], "stale": x.get("stale", False),
+                      "mark_detail": _latest_mark_source(x),
                       "mark_source": x["mark_source"], "pnl_bp": x["pnl_bp"]} for x in b["open"]],
             "closed": [{**{k: x[k] for k in keep}, **extra(x), **_closed_parts(x),
                         "exit_date": x["exit_date"], "exit_level_bp": x["exit_level_bp"],
                         "exit_reason": x["exit_reason"], "pnl_bp": x["pnl_bp"]} for x in b["closed"]],
-            "uncommitted": b.get("uncommitted", [])}
+            "uncommitted": b.get("uncommitted", []), "alerts": b.get("alerts", [])}
+
+
+def _latest_mark_source(x: dict) -> str:
+    """Source text of the quote behind the current mark (empty for model marks)."""
+    if x.get("mark_source") not in ("your mark", "auto mark"):
+        return ""
+    mk = [m for m in load_marks().get(x["id"], []) if str(m[0])[:10] == x["asof"][:10]]
+    return mk[-1][3] if mk else ""
 
 
 def _closed_parts(x: dict) -> dict:

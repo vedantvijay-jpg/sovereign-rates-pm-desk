@@ -43,12 +43,13 @@
       ${calls.length ? `<p><b>My calls: live P&amp;L</b> <span class="small">(paper, marked to market incl. carry; total ${f(pnlTotal, 1)}bp)</span></p>
       <table><tr><th>Call</th><th>Opened</th><th>Entry</th><th>Now</th><th>Target / stop</th><th>P&amp;L</th><th>Model's reason</th><th>My reasons</th></tr>
         ${calls.map(c => `<tr><td>${c.instrument} ${c.side}</td><td>${c.entry_date}</td><td>${c.entry_level_bp ? f(+c.entry_level_bp, 0, false) : `<span class="small">${c.entry_date} close (pending)</span>`}</td>
-          <td>${c.st === "Open" ? f(c.level_now, 1, false) + ` <span class="small">${c.stale ? esc(c.mark_source) : c.asof}</span>` : `closed ${c.exit_date} (${c.exit_reason})`}</td>
+          <td>${c.st === "Open" ? f(c.level_now, 1, false) + ` <span class="small">${c.stale ? esc(c.mark_source) : c.asof}${c.mark_source === "auto mark" ? " &middot; auto" : ""}${c.mark_detail ? "<br>" + esc(c.mark_detail) : ""}</span>` : `closed ${c.exit_date} (${c.exit_reason})`}</td>
           <td>${c.target_bp ? f(+c.target_bp, 0, false) : "&ndash;"} / ${c.stop_bp ? f(+c.stop_bp, 0, false) : "&ndash;"}</td>
           <td><b>${f(c.pnl_bp, 1)}bp</b>${c.st === "Closed" && c.move_bp !== undefined ? `<br><span class="small">spread ${f(c.move_bp, 1)}, carry ${f(c.carry_bp, 1)}</span>` : ""}</td>
           <td class="small">${c.model_short || c.conviction_at_entry}</td>
           <td class="small">${esc(c.my_view || c.thesis)}${extra(c)}</td></tr>`).join("")}</table>
       <p class="small">Model's reason = the model's own reading at entry (it has no issuance, debt-maturity or political data). My reasons = my discretionary view.</p>` : ""}
+      ${(B.alerts || []).map(a => `<div class="warn">&#9888; ${esc(a)}</div>`).join("")}
       ${late.length ? `<div class="warn">&#9888; ${late.length} data source(s) are late; some readings may be stale.</div>` : ""}
       <p><b>Doom-loop regime</b> <span class="small">(sovereign and bank stress both elevated and moving together)</span></p>
       <table><tr><th>Country</th><th>Regime</th><th>Score</th><th>Bank stress (z)</th><th>As of</th></tr>

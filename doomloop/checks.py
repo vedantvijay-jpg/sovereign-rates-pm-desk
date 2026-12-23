@@ -71,7 +71,7 @@ def run_checks(M, D, res, paths) -> dict:
             continue
         e = float(o["entry_level_bp"]); sgn = BK._sign(o["instrument"], o["side"])
         check(np.isfinite(e) and abs(float(o["basis_bp"] or 0)) < 50, f"{tag}: entry/basis not sane")
-        check(o["asof"][:7] >= o["entry_date"][:7] or o["mark_source"] == "your mark",
+        check(o["asof"][:7] >= o["entry_date"][:7] or o["mark_source"] in ("your mark", "auto mark"),
               f"{tag}: marked with data older than its entry")
         pnl = sgn * (e - o["level_now"]) + o["carry_bp"]
         check(abs(pnl - o["pnl_bp"]) < 1e-6, f"{tag}: P&L doesn't reconcile ({pnl:.3f} vs {o['pnl_bp']:.3f})")
@@ -81,6 +81,9 @@ def run_checks(M, D, res, paths) -> dict:
             check(sgn * (e - float(o["stop_bp"])) < 0, f"{tag}: stop on the wrong side of entry")
     # 7. fills / automatic closes made by this build but not in the committed call record
     for m in b.get("uncommitted", []):
+        check(False, m, hard=False)
+    # 8. automatic marks at a stop or target: never closed automatically, so flag them loudly
+    for m in b.get("alerts", []):
         check(False, m, hard=False)
     return {"failures": fail, "warnings": warn, "passed": passed}
 

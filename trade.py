@@ -41,6 +41,8 @@ def main():
     c = sub.add_parser("close"); c.add_argument("id"); c.add_argument("--level", type=float); c.add_argument("--date")
     sub.add_parser("list"); sub.add_parser("export")
     mk = sub.add_parser("mark"); mk.add_argument("id"); mk.add_argument("level", type=float); mk.add_argument("--date")
+    mk.add_argument("--source", default="", help="where the quote came from (stored with the mark)")
+    mk.add_argument("--auto", action="store_true", help="automatic mark: moves the mark but never closes the call")
     a = ap.parse_args()
     if a.cmd == "open" and a.instrument not in INSTRUMENTS:
         raise SystemExit(f"unknown instrument {a.instrument!r}; choose from {list(INSTRUMENTS)}")
@@ -60,8 +62,8 @@ def main():
                  if row["stop_bp"] else "")
               + (f" · expires {row['expires']}" if row["expires"] else ""))
     elif a.cmd == "mark":
-        BK.add_mark(a.id, a.level, a.date)
-        print(f"recorded your mark for #{a.id}: {a.level:.1f} bp on {a.date or 'today'}")
+        BK.add_mark(a.id, a.level, a.date, a.source, a.auto)
+        print(f"recorded {'an automatic' if a.auto else 'your'} mark for #{a.id}: {a.level:.1f} bp on {a.date or 'today'}")
     elif a.cmd == "close":
         row = BK.close_trade(res, a.id, a.level, a.date)
         print(f"closed #{row['id']} {row['instrument']} at {row['exit_level_bp']} bp: P&L {float(row['realised_pnl']) / 1e3:+.1f}k")
