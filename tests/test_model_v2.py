@@ -68,3 +68,19 @@ def test_overlap_share():
         {"key": "policy_pricing", "role": "direction", "weight": 0.1, "ev_bp": -1.0},   # opposite sign: ignored
         {"key": "vix", "role": "direction", "weight": 0.0, "ev_bp": 3.0}]}              # not in the sum: ignored
     assert E._overlap_share(r) == pytest.approx(0.8)
+
+
+def test_bond_vol_is_directional_and_listed_once():
+    assert "bond_vol" in I.DIRECTIONAL and I.INDICATORS.count("bond_vol") == 1
+
+
+def test_tier_percentile_uses_rolling_window(monkeypatch):
+    from doomloop import config as C
+    monkeypatch.setattr(C, "TIER_WINDOW_MONTHS", 12)
+    monkeypatch.setattr(CV, "MIN_HISTORY", 5)
+    dates = pd.date_range("2000-01-01", periods=40, freq="MS").values.astype("datetime64[D]")
+    e = np.r_[np.full(20, 5.0), np.full(20, 1.0)]          # huge edges early, small ones later
+    series = {"IT-DE": {"edge": e, "pnl": np.zeros(40)}}
+    cal = CV.calibrate(series, dates)
+    # by month 39 the early 5.0s are out of the 12-month window, so a 1.0 is no longer "small"
+    assert len(cal["sorted_abs_edge"]) <= 13 and cal["sorted_abs_edge"].max() == 1.0

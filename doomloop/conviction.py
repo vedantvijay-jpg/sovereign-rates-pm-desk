@@ -92,15 +92,20 @@ def calibrate(series: dict, dates: np.ndarray, holdout_start: str | None = None)
         for t in np.flatnonzero(~np.isnan(s["edge"])):
             rows.append((int(t), name, abs(float(s["edge"][t])), float(s["pnl"][t])))
     rows.sort()
+    from collections import deque
+    from . import config as C
     hist, scored, i = [], [], 0
+    window = deque()                           # (month, |edge|) currently inside the ranking window
     while i < len(rows):                       # signals in the same month see only earlier months
         t = rows[i][0]; j = i
         while j < len(rows) and rows[j][0] == t: j += 1
+        while window and window[0][0] < t - C.TIER_WINDOW_MONTHS:   # drop signals older than the window
+            _, old = window.popleft(); del hist[bisect.bisect_left(hist, old)]
         for _, name, ae, p in rows[i:j]:
             pct = bisect.bisect_left(hist, ae) / len(hist) * 100 if len(hist) >= MIN_HISTORY else np.nan
             scored.append((t, name, ae, p, pct))
         for _, _, ae, _ in rows[i:j]:
-            bisect.insort(hist, ae)
+            bisect.insort(hist, ae); window.append((t, ae))
         i = j
     done = [r for r in scored if not np.isnan(r[3]) and not np.isnan(r[4])]
     pn = np.array([r[3] for r in done]); pc = np.array([r[4] for r in done])

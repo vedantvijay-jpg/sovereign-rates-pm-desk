@@ -107,9 +107,10 @@ INSTRUMENTS = {i.name: i for i in [
 ]}
 
 DIRECTIONAL = ["value", "trend", "carry", "macro_fv", "fv_lasso", "fv_factor", "policy_mom",
-               "policy_pricing", "bank_stress", "vix", "move", "home_bias", "target2", "epu"]
-RISK = ["doom_loop", "bond_vol"]
-INDICATORS = DIRECTIONAL + RISK
+               "policy_pricing", "bank_stress", "vix", "move", "home_bias", "target2", "epu",
+               "bond_vol"]   # bond_vol also predicts direction (pooled IC +0.08, t 3.3; added 23 Dec 2026)
+RISK = ["doom_loop", "bond_vol"]   # features of the move-size (risk) model
+INDICATORS = DIRECTIONAL + [k for k in RISK if k not in DIRECTIONAL]
 LABELS = {
     "doom_loop": "Doom-loop score", "bank_stress": "Bank stress (z)", "bond_vol": "Bond vol regime",
     "value": "Value (36m z)", "trend": "Trend (6m, vol-adj.)", "carry": "Carry (bp/yr)",

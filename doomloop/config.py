@@ -213,3 +213,7 @@ TEC10_ENV_KEY = "WEBSTAT_API_KEY"
 # times and the call reads more confident than it is. Display flag only: no effect on signals or size.
 OVERLAP_GROUP = ["value", "trend", "macro_fv", "fv_lasso", "fv_factor"]
 OVERLAP_FLAG_SHARE = 0.6
+
+# conviction tiers rank today's edge against the signals of the last TIER_WINDOW_MONTHS only
+# (walk-forward), not all history since 1996: the crisis years would otherwise set the yardstick.
+TIER_WINDOW_MONTHS = 120

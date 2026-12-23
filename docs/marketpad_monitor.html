@@ -55,7 +55,7 @@
       <table><tr><th>Country</th><th>Regime</th><th>Score</th><th>Bank stress (z)</th><th>As of</th></tr>
         ${doom.map(c => `<tr><td>${c.name}</td><td><span class="tag ${cls(c.regime)}">${c.regime}</span></td>
           <td>${f(c.score, 2, false)}</td><td>${f(c.bank_stress, 2)}</td><td>${c.asof || "&ndash;"}</td></tr>`).join("")}</table>
-      <p><b>Model calls above Noise</b> <span class="small">(conviction = signal strength vs every past model signal${hiTxt ? "; " + hiTxt : ""})</span></p>
+      <p><b>Model calls above Noise</b> <span class="small">(conviction = signal strength vs the model's signals of the last 10 years${hiTxt ? "; " + hiTxt : ""})</span></p>
       <table><tr><th>Instrument</th><th>Model call</th><th>Conviction</th><th>Level (bp, month avg, ECB Bund basis)</th><th>Edge (direction + carry)</th><th>1-month view</th><th>FV gap</th><th>As of</th></tr>
         ${top.map(r => `<tr><td>${r.name}</td><td>${r.model_side}</td>
           <td><span class="tag ${r.conviction.tier === "High" ? "high" : ""}">${r.conviction.tier}</span>${drv(r.conviction)}${r.conviction.validated === false ? ` <span class="small">not validated since ${hs}</span>` : ""}${r.overlap_share >= 0.6 ? ` <span class="small">&middot; ${(100 * r.overlap_share).toFixed(0)}% from overlapping indicators</span>` : ""}</td>
