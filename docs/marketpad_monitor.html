@@ -56,10 +56,10 @@
         ${doom.map(c => `<tr><td>${c.name}</td><td><span class="tag ${cls(c.regime)}">${c.regime}</span></td>
           <td>${f(c.score, 2, false)}</td><td>${f(c.bank_stress, 2)}</td><td>${c.asof || "&ndash;"}</td></tr>`).join("")}</table>
       <p><b>Model calls above Noise</b> <span class="small">(conviction = signal strength vs every past model signal${hiTxt ? "; " + hiTxt : ""})</span></p>
-      <table><tr><th>Instrument</th><th>Model call</th><th>Conviction</th><th>Level (bp, month avg, ECB Bund basis)</th><th>Edge = direction + carry</th><th>1-month view</th><th>FV gap</th><th>As of</th></tr>
+      <table><tr><th>Instrument</th><th>Model call</th><th>Conviction</th><th>Level (bp, month avg, ECB Bund basis)</th><th>Edge (direction + carry)</th><th>1-month view</th><th>FV gap</th><th>As of</th></tr>
         ${top.map(r => `<tr><td>${r.name}</td><td>${r.model_side}</td>
-          <td><span class="tag ${r.conviction.tier === "High" ? "high" : ""}">${r.conviction.tier}</span>${drv(r.conviction)}${r.conviction.validated === false ? ` <span class="small">not validated since ${hs}</span>` : ""}</td>
-          <td>${f(r.level_bp, 1, false)}</td><td>${f(r.edge, 2)}&sigma; <span class="small">= ${f(r.edge_direction, 2)} + ${f(r.edge_carry, 2)}</span></td>
+          <td><span class="tag ${r.conviction.tier === "High" ? "high" : ""}">${r.conviction.tier}</span>${drv(r.conviction)}${r.conviction.validated === false ? ` <span class="small">not validated since ${hs}</span>` : ""}${r.overlap_share >= 0.6 ? ` <span class="small">&middot; ${(100 * r.overlap_share).toFixed(0)}% from overlapping indicators</span>` : ""}</td>
+          <td>${f(r.level_bp, 1, false)}</td><td>${f(r.edge, 2)}&sigma; <span class="small">direction ${f(r.edge_direction, 2)}, carry ${f(r.edge_carry, 2)}</span></td>
           <td class="small">${r.view_1m && r.view_1m.available ? `${r.view_1m.side} ${r.view_1m.tier}${r.view_1m.validated === false ? " (not validated)" : ""}` : "&ndash;"}</td>
           <td>${r.fair_value ? f(r.fair_value.lasso.gap, 0) : "&ndash;"}</td><td>${r.asof}</td></tr>`).join("") ||
           `<tr><td colspan="8">No model call above Noise today.</td></tr>`}</table>

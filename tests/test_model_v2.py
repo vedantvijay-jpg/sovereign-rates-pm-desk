@@ -58,3 +58,13 @@ def test_france_tec10_tail_is_basis_adjusted(monkeypatch):
     out, gap = DT.splice_tail(ecb, DT.monthly(tec).reindex(m.union([pd.Timestamp("2026-12-01")])))
     assert abs(gap) < 0.05                                   # TEC 10 averages sit on the ECB series
     assert not np.isnan(out.loc["2026-12-01"])               # December now has a level
+
+
+def test_overlap_share():
+    r = {"ev_bp": 10.0, "indicators": [
+        {"key": "value", "role": "direction", "weight": 0.1, "ev_bp": 4.0},
+        {"key": "trend", "role": "direction", "weight": 0.1, "ev_bp": 4.0},
+        {"key": "target2", "role": "direction", "weight": 0.1, "ev_bp": 2.0},
+        {"key": "policy_pricing", "role": "direction", "weight": 0.1, "ev_bp": -1.0},   # opposite sign: ignored
+        {"key": "vix", "role": "direction", "weight": 0.0, "ev_bp": 3.0}]}              # not in the sum: ignored
+    assert E._overlap_share(r) == pytest.approx(0.8)

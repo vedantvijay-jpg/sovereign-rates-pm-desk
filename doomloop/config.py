@@ -206,3 +206,10 @@ TEC10_EXPORT = ("https://webstat.banque-france.fr/api/explore/v2.1/catalog/datas
                 "&where=time_period_end%20%3E%3D%20date%27{start}%27%20AND%20obs_value%20IS%20NOT%20NULL"
                 "&select=obs_value%2Ctime_period_end")
 TEC10_ENV_KEY = "WEBSTAT_API_KEY"
+
+# ---------------------------------------------------------------- display: overlapping indicators
+# These five all react to the same underlying move in the level (forecast correlations 0.5-0.64),
+# so when most of a call's direction comes from them, summing counts similar evidence several
+# times and the call reads more confident than it is. Display flag only: no effect on signals or size.
+OVERLAP_GROUP = ["value", "trend", "macro_fv", "fv_lasso", "fv_factor"]
+OVERLAP_FLAG_SHARE = 0.6

@@ -180,7 +180,9 @@ def text_report(res: dict, views: dict, meta: dict, focus: str | None = None) ->
         L.append(f"SCORES: direction {r.get('edge_direction', 0):+.3f}σ ({_f(r.get('direction_pctl'), '{:.0f}')} pctl) + carry {r.get('edge_carry', 0):+.3f}σ "
                  f"({_f(r.get('carry_pctl'), '{:.0f}')} pctl) = edge {r['edge']:+.3f}σ"
                  + (f"  ·  1-month view: {v1['side']} {v1['edge']:+.3f}σ, {v1['tier']} ({v1['pctl']:.0f} pctl)" if v1.get("available") else "  ·  1-month view: n/a (monthly data)")
-                 + ("  ·  this tier is NOT validated since " + meta["holdout_start"][:4] if cv.get("validated") is False else ""))
+                 + ("  ·  this tier is NOT validated since " + meta["holdout_start"][:4] if cv.get("validated") is False else "")
+                 + (f"  ·  {r['overlap_share']:.0%} of direction from overlapping indicators (may overstate confidence)"
+                    if r.get("overlap_share") is not None and r["overlap_share"] >= 0.6 and cv["tier"] != "Noise" else ""))
         L.append(f"CONVICTION: {_cvlabel(cv, reliability(r['composite_ic'], r['composite_ic_t']))} — {r['model_side']} edge {abs(r['edge']):.2f}σ is stronger than {cv['pctl']:.0f}% of all past "
                  f"signals; signals in this tier hit {cv['exp_hit']:.0f}% with avg {cv['exp_pnl_sigma']:+.2f}σ. "
                  f"Indicator agreement {_f(cv['agreement'], '{:.0%}')} (context only)."
@@ -264,6 +266,14 @@ def ic_heatmap(res: dict):
     return fig
 
 
+def _ovl(r: dict) -> str:
+    from . import config as C
+    sh = r.get("overlap_share")
+    if sh is None or sh < C.OVERLAP_FLAG_SHARE or r["conviction"]["tier"] == "Noise":
+        return ""
+    return f" · <b>{sh:.0%} from overlapping indicators</b> (may overstate confidence)"
+
+
 def _v1(r: dict) -> str:
     v = r.get("view_1m") or {}
     if not v.get("available"):
@@ -284,7 +294,8 @@ def html_section(res: dict, views: dict, meta: dict, heat_html: str = "") -> str
             f"<tr data-inst='{html.escape(n)}' class='pick'><td><b>{html.escape(n)}</b></td>"
             f"<td><span class='cv cv-{cv['tier'].lower()}'>{cv['tier']}</span> <span class='se'>{ordinal(cv['pctl'])} pctl"
             f"{(' · ' + html.escape(_cvlabel(cv, rel).split(' · ', 1)[1])) if ' · ' in _cvlabel(cv, rel) else ''}"
-            f"{' · <b>not validated since ' + meta['holdout_start'][:4] + '</b>' if cv.get('validated') is False else ''}</span></td>"
+            f"{' · <b>not validated since ' + meta['holdout_start'][:4] + '</b>' if cv.get('validated') is False else ''}"
+            f"{_ovl(r)}</span></td>"
             f"<td>{r.get('edge_direction', 0):+.2f}σ <span class='se'>{_f(r.get('direction_pctl'), '{:.0f}')} pctl</span></td>"
             f"<td>{r.get('edge_carry', 0):+.2f}σ <span class='se'>{_f(r.get('carry_pctl'), '{:.0f}')} pctl</span></td>"
             f"<td>{_v1(r)}</td>"
@@ -327,6 +338,9 @@ def html_section(res: dict, views: dict, meta: dict, heat_html: str = "") -> str
              f"<p class='note'><b>Direction score</b> = the model's expected move ÷ σ, from the side it favours; <b>carry score</b> = carry earned over 3 months ÷ σ. "
              f"Conviction ranks their sum. Each score's percentile is against every past month's reading. A tier marked <b>not validated</b> lost money on average "
              f"in the holdout ({hs}+). The <b>1-month view</b> is a separate model fitted for 1-month moves, shown only where the data is current.</p>"
+             f"<p class='note'><b>Overlapping indicators:</b> value, trend, macro fair value and the two fair-value models all react to the same move in the "
+             f"level, so when most of a call's direction comes from them the summed forecast counts similar evidence several times. Such calls are flagged; "
+             f"treat them as stronger readings than the model's size implies only after checking the thesis yourself. The flag does not change any signal or size.</p>"
              f"<p class='note'>The tiers are not guaranteed to be ordered: compare hit rate, average P&L and the number of signals in each. "
              f"A tier marked <i>carry-driven</i> gets its strength mostly from carry (yield earned net of funding), not from a forecast "
              f"of the spread; <i>no directional edge</i> means the instrument's own composite signal has shown no out-of-sample skill.</p>"

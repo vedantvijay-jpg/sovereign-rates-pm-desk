@@ -326,6 +326,20 @@ def _fv_evidence(ind, dates):
     return evidence(store, dates, HOLDOUT_START) if store else None
 
 
+def _overlap_share(r: dict) -> float | None:
+    """Share of the direction EV that comes from the overlapping level/momentum indicators
+    (config.OVERLAP_GROUP), counting only contributions that point the same way as the total."""
+    from . import config as C
+    ev = r["ev_bp"]
+    if not ev:
+        return None
+    parts = {d["key"]: d["ev_bp"] for d in r["indicators"]
+             if d["role"] == "direction" and d["weight"] and d["ev_bp"] == d["ev_bp"]}
+    same = {k: v for k, v in parts.items() if np.sign(v) == np.sign(ev)}
+    tot = sum(abs(v) for v in same.values())
+    return float(sum(abs(v) for k, v in same.items() if k in C.OVERLAP_GROUP) / tot) if tot else None
+
+
 def _strength_pctl(series: dict, key: str, now: float) -> float:
     """Percentile of |now| among every past month's |value| of `key`, pooled across instruments."""
     h = np.concatenate([np.abs(s[key][~np.isnan(s[key])]) for s in series.values()])
@@ -371,6 +385,7 @@ def analyse_all(ind: dict, dates: np.ndarray, stress_rows: list | None = None):
         res[n]["conviction"]["validated"] = CV.validated(res[n]["conviction"]["tier"], cal)
         res[n]["direction_pctl"] = _strength_pctl(series, "edge_direction", res[n]["edge_direction"])
         res[n]["carry_pctl"] = _strength_pctl(series, "edge_carry", res[n]["edge_carry"])
+        res[n]["overlap_share"] = _overlap_share(res[n])
     v1 = _view_1m(ind, dates, res)
     for n in res:
         res[n]["view_1m"] = v1["by_inst"][n]
