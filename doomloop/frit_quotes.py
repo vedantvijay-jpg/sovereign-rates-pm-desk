@@ -11,6 +11,11 @@ are for the same date.
     python -m doomloop.frit_quotes tec10 2026-12-22   # France TEC 10 for a date
     python -m doomloop.frit_quotes mark <url>         # both legs for the report's date + the trade.py command
     python -m doomloop.frit_quotes spread 4.61 4.28   # FR-IT in bp
+    python -m doomloop.frit_quotes record-it <url>    # append the Italy close to marketdata/radiocor_it10y.csv
+
+The Radiocor closes are COLLECTED only, not used by the model: the ECB's Italian 10Y sits 7-16bp
+above the Radiocor benchmark BTP (different bonds), and that gap has to be measured over several
+months before the two can be joined.
 
 TEC 10 comes from the Banque de France Webstat API (series FM.D.FR.EUR.FR2.BB.FRMOYTEC10.HSTA,
 the daily TEC 10 that AFT also publishes). The API needs a key; in the cloud environment the
@@ -23,6 +28,7 @@ import json
 import re
 import sys
 from datetime import date
+from pathlib import Path
 
 import requests
 
@@ -88,6 +94,30 @@ def tec10(day: str) -> dict:
             "source": f"Banque de France Webstat TEC 10 ({TEC10_SERIES}), {date.fromisoformat(day):%d %b %Y}"}
 
 
+ITALY_FILE = Path(__file__).resolve().parent.parent / "marketdata" / "radiocor_it10y.csv"
+ITALY_FIELDS = ["date", "yield_pct", "bond", "published", "url"]
+
+
+def record_italy(q: dict, path: Path | None = None) -> bool:
+    """Append one parsed Radiocor close. Never changes or duplicates an existing date: returns False
+    if that date is already recorded (with the same yield) and raises if it differs."""
+    import csv
+    path = path or ITALY_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = list(csv.DictReader(open(path, newline=""))) if path.exists() else []
+    for r in rows:
+        if r["date"] == q["date"]:
+            if abs(float(r["yield_pct"]) - q["yield_pct"]) > 1e-9:
+                raise QuoteError(f"{q['date']} already recorded at {r['yield_pct']}%, not {q['yield_pct']}%: needs a correction")
+            return False
+    rows.append({"date": q["date"], "yield_pct": f"{q['yield_pct']:.2f}", "bond": q["bond"],
+                 "published": q["published"], "url": q["url"]})
+    rows.sort(key=lambda r: r["date"])
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=ITALY_FIELDS); w.writeheader(); w.writerows(rows)
+    return True
+
+
 def spread_bp(fr_pct: float, it_pct: float) -> float:
     """FR-IT in bp (France minus Italy), rounded to 0.1bp as the quotes have 2 decimals."""
     return round(100 * (fr_pct - it_pct), 1)
@@ -112,6 +142,9 @@ def main(argv=None):
         print(json.dumps(tec10(a[1]), indent=1))
     elif a[:1] == ["mark"] and len(a) == 2:
         print(json.dumps(frit_mark(a[1]), indent=1))
+    elif a[:1] == ["record-it"] and len(a) == 2:
+        q = fetch_radiocor(a[1]); added = record_italy(q)
+        print(f"{'recorded' if added else 'already recorded'}: Italy {q['yield_pct']:.2f}% {q['bond']} {q['date']}")
     elif a[:1] == ["spread"] and len(a) == 3:
         print(spread_bp(float(a[1]), float(a[2])))
     else:

@@ -127,3 +127,13 @@ def test_frit_mark_pairs_same_date(monkeypatch):
     m = Q.frit_mark(URL)
     assert m["date"] == "2026-12-22" and m["level_bp"] == 32.7
     assert m["command"][:7] == ["python", "trade.py", "mark", "1", "32.7", "--date", "2026-12-22"] and "--auto" in m["command"]
+
+
+def test_record_italy_appends_once_and_never_overwrites(tmp_path):
+    f = tmp_path / "it.csv"
+    q = Q.parse_radiocor(CLOSE, URL)
+    assert Q.record_italy(q, f) is True
+    assert Q.record_italy(q, f) is False                     # same day, same value: no duplicate
+    with pytest.raises(Q.QuoteError, match="needs a correction"):
+        Q.record_italy({**q, "yield_pct": 4.30}, f)          # same day, different value: refuse
+    assert f.read_text().splitlines()[1].startswith("2026-12-22,4.28,BTP 01 Oct 2036")
