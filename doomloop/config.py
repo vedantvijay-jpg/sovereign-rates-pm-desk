@@ -194,3 +194,15 @@ RELEASE_LAG = {
     "TARGET2": {"default": 2},
     "EPU": {"default": 1},                       # published early in the following month
 }
+
+# ---------------------------------------------------------------- daily France 10Y between ECB releases
+# The ECB's monthly French 10Y yield equals the monthly average of the daily TEC 10 (checked Sep-Nov
+# 2026: 4.44 / 4.89 / 4.81 on both). Months after the latest ECB value are filled with TEC 10 monthly
+# averages (same common partial-month window as the daily yields), basis-adjusted like the Bund splice.
+# Access needs a Banque de France Webstat API key: in the cloud environment the network proxy adds it;
+# in GitHub Actions it comes from the repository secret WEBSTAT_API_KEY. Without it the tail is skipped.
+TEC10_EXPORT = ("https://webstat.banque-france.fr/api/explore/v2.1/catalog/datasets/observations/exports/json/"
+                "?refine=series_key%3A%22FM.D.FR.EUR.FR2.BB.FRMOYTEC10.HSTA%22"
+                "&where=time_period_end%20%3E%3D%20date%27{start}%27%20AND%20obs_value%20IS%20NOT%20NULL"
+                "&select=obs_value%2Ctime_period_end")
+TEC10_ENV_KEY = "WEBSTAT_API_KEY"

@@ -62,12 +62,14 @@ def signal_series(pm, ind: dict, h: int) -> dict:
             side = np.sign(edge)
             pnl = side * (-pm.fwd[name] + carry) / sig
         P = np.vstack([pm.pred[name][k] for k in DIRECTIONAL])
-        W = np.vstack([np.clip(np.nan_to_num(pm.weight[k]), 0, None) for k in DIRECTIONAL])
+        W = np.vstack([(np.nan_to_num(pm.weight[k]) > 0).astype(float) for k in DIRECTIONAL])   # same set as the composite
         W = np.where(np.isnan(P), 0, W)
         votes = (np.sign(-np.nan_to_num(P)) == side).astype(float)
         with np.errstate(all="ignore"):
             agree = (W * votes).sum(0) / W.sum(0)
-        out[name] = {"edge": edge, "pnl": pnl, "agree": agree}
+        with np.errstate(all="ignore"):
+            e_dir, e_carry = -pm.comp[name] / sig, carry / sig
+        out[name] = {"edge": edge, "pnl": pnl, "agree": agree, "edge_direction": e_dir, "edge_carry": e_carry}
     return out
 
 
@@ -108,6 +110,15 @@ def calibrate(series: dict, dates: np.ndarray, holdout_start: str | None = None)
     return {"table": _tier_table(pn, pc), "table_dev": _tier_table(pn[~ho], pc[~ho]),
             "table_holdout": _tier_table(pn[ho], pc[ho]), "sorted_abs_edge": np.array(hist), "since": first, "n_signals": len(done),
             "by_inst": {n: [(r[4], r[3]) for r in done if r[1] == n] for n in series}}
+
+
+def validated(tier_name: str, cal: dict, min_n: int = 20) -> bool | None:
+    """True if signals in this tier earned a positive average P&L in the holdout (2019+),
+    False if not, None if there are too few holdout signals to say."""
+    row = next((r for r in cal["table_holdout"] if r["tier"] == tier_name), None)
+    if not row or row["n"] < min_n or row["avg_pnl_sigma"] != row["avg_pnl_sigma"]:
+        return None
+    return bool(row["avg_pnl_sigma"] > 0)
 
 
 def today(name: str, edge_now: float, series: dict, cal: dict) -> dict:

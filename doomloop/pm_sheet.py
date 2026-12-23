@@ -176,6 +176,11 @@ def text_report(res: dict, views: dict, meta: dict, focus: str | None = None) ->
                  f"(risk regime {r['regime_mult']:.2f}× normal)")
         cv = r["conviction"]
         from .conviction import label as _cvlabel
+        v1 = r.get("view_1m") or {}
+        L.append(f"SCORES: direction {r.get('edge_direction', 0):+.3f}σ ({_f(r.get('direction_pctl'), '{:.0f}')} pctl) + carry {r.get('edge_carry', 0):+.3f}σ "
+                 f"({_f(r.get('carry_pctl'), '{:.0f}')} pctl) = edge {r['edge']:+.3f}σ"
+                 + (f"  ·  1-month view: {v1['side']} {v1['edge']:+.3f}σ, {v1['tier']} ({v1['pctl']:.0f} pctl)" if v1.get("available") else "  ·  1-month view: n/a (monthly data)")
+                 + ("  ·  this tier is NOT validated since " + meta["holdout_start"][:4] if cv.get("validated") is False else ""))
         L.append(f"CONVICTION: {_cvlabel(cv, reliability(r['composite_ic'], r['composite_ic_t']))} — {r['model_side']} edge {abs(r['edge']):.2f}σ is stronger than {cv['pctl']:.0f}% of all past "
                  f"signals; signals in this tier hit {cv['exp_hit']:.0f}% with avg {cv['exp_pnl_sigma']:+.2f}σ. "
                  f"Indicator agreement {_f(cv['agreement'], '{:.0%}')} (context only)."
@@ -259,6 +264,14 @@ def ic_heatmap(res: dict):
     return fig
 
 
+def _v1(r: dict) -> str:
+    v = r.get("view_1m") or {}
+    if not v.get("available"):
+        return f"<span class='se'>n/a: {html.escape(v.get('reason', 'no data'))}</span>"
+    flag = " · not validated" if v.get("validated") is False else ""
+    return f"{html.escape(v['side'])} <span class='se'>{v['edge']:+.2f}σ · {v['tier']} ({ordinal(v['pctl'])}){flag}</span>"
+
+
 def html_section(res: dict, views: dict, meta: dict, heat_html: str = "") -> str:
     from .conviction import label as _cvlabel
     rows = []
@@ -270,7 +283,11 @@ def html_section(res: dict, views: dict, meta: dict, heat_html: str = "") -> str
         rows.append(
             f"<tr data-inst='{html.escape(n)}' class='pick'><td><b>{html.escape(n)}</b></td>"
             f"<td><span class='cv cv-{cv['tier'].lower()}'>{cv['tier']}</span> <span class='se'>{ordinal(cv['pctl'])} pctl"
-            f"{(' · ' + html.escape(_cvlabel(cv, rel).split(' · ', 1)[1])) if ' · ' in _cvlabel(cv, rel) else ''}</span></td>"
+            f"{(' · ' + html.escape(_cvlabel(cv, rel).split(' · ', 1)[1])) if ' · ' in _cvlabel(cv, rel) else ''}"
+            f"{' · <b>not validated since ' + meta['holdout_start'][:4] + '</b>' if cv.get('validated') is False else ''}</span></td>"
+            f"<td>{r.get('edge_direction', 0):+.2f}σ <span class='se'>{_f(r.get('direction_pctl'), '{:.0f}')} pctl</span></td>"
+            f"<td>{r.get('edge_carry', 0):+.2f}σ <span class='se'>{_f(r.get('carry_pctl'), '{:.0f}')} pctl</span></td>"
+            f"<td>{_v1(r)}</td>"
             f"<td>{_f(cv['exp_hit'], '{:.0f}%')} / {_f(cv['exp_pnl_sigma'], '{:+.2f}σ')}</td><td>{r['level_bp']:.1f}</td>"
             f"<td>{(_f(r['fair_value']['lasso']['gap'], '{:+.0f}') + ' / ' + _f(r['fair_value']['factor']['gap'], '{:+.0f}')) if r.get('fair_value') else '–'}</td>"
             f"<td>{r['ev_bp']:+.1f}</td><td>{r['sigma_bp']:.1f}</td><td>{r['regime_mult']:.2f}×</td><td>{r['carry_eq_bp']:+.1f}</td>"
@@ -279,7 +296,7 @@ def html_section(res: dict, views: dict, meta: dict, heat_html: str = "") -> str
             f"<td><span class='rel rel-{rel.split()[0].lower()}'>{rel}</span></td>"
             f"<td>{(f'{v['expected_bp']:+.0f} bp @ {b['weight']:.0%}' if 'expected_bp' in v else '–')}</td>"
             f"<td>{(f'<b>{b['side']}</b> {b['ev_pnl'] / 1e3:+.0f}k · <span class=\'cv cv-{bcv['tier'].lower()}\'>{bcv['tier']}</span>' if bcv else '–')}</td></tr>")
-    board = ("<table class='num'><thead><tr><th>Instrument</th><th>Conviction</th><th>Tier track record (hit / avg)</th><th>Level (bp)</th><th>FV gap lasso / factor (bp)</th><th>Model EV 3m (bp)</th><th>σ 3m (bp)</th>"
+    board = ("<table class='num'><thead><tr><th>Instrument</th><th>Conviction</th><th>Direction score</th><th>Carry score</th><th>1-month view</th><th>Tier track record (hit / avg)</th><th>Level (bp)</th><th>FV gap lasso / factor (bp)</th><th>Model EV 3m (bp)</th><th>σ 3m (bp)</th>"
              "<th>Risk regime</th><th>Carry 3m (bp eq.)</th><th>P(level falls)</th><th>EV P&L / 10m</th><th>Edge (EV/σ)</th>"
              "<th>Model call</th><th>Composite OOS IC</th><th>Signal quality</th><th>Your view</th><th>Blended call</th></tr></thead>"
              f"<tbody>{''.join(rows)}</tbody></table>")
@@ -307,6 +324,9 @@ def html_section(res: dict, views: dict, meta: dict, heat_html: str = "") -> str
     calib = (f"<b class='h3'>How conviction is defined, and whether it has worked</b>"
              f"<table class='num'><thead><tr><th>Tier</th><th>Strength percentile</th><th>Past signals</th><th>Hit rate</th>"
              f"<th>Avg P&L / trade</th><th>Development (pre-{hs})</th><th>Holdout ({hs}+)</th></tr></thead><tbody>{crows}</tbody></table>"
+             f"<p class='note'><b>Direction score</b> = the model's expected move ÷ σ, from the side it favours; <b>carry score</b> = carry earned over 3 months ÷ σ. "
+             f"Conviction ranks their sum. Each score's percentile is against every past month's reading. A tier marked <b>not validated</b> lost money on average "
+             f"in the holdout ({hs}+). The <b>1-month view</b> is a separate model fitted for 1-month moves, shown only where the data is current.</p>"
              f"<p class='note'>The tiers are not guaranteed to be ordered: compare hit rate, average P&L and the number of signals in each. "
              f"A tier marked <i>carry-driven</i> gets its strength mostly from carry (yield earned net of funding), not from a forecast "
              f"of the spread; <i>no directional edge</i> means the instrument's own composite signal has shown no out-of-sample skill.</p>"

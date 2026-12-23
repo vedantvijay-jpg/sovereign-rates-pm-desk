@@ -10,7 +10,9 @@ Two models, both walk-forward (at month t only outcomes already known at t are u
        EV_ik[t] = b_k(t) * (z_ik[t] - mean z) * sigma_i[t]        (drift-free, in bp)
 
    Pooling gives ~15x the observations of a single instrument, so the coefficients
-   are far more stable. Indicators are combined with weights = max(past pooled IC, 0).
+   are far more stable. Indicators are combined by SUMMING the forecasts of every indicator
+   whose past pooled IC is positive (an average would keep the forecast at the size of a
+   single indicator however many agree; tested walk-forward in the 23 Dec 2026 review).
 
 2. RISK - doom loop and bond vol don't predict direction but do predict how BIG the
    next move is. A pooled regression of |fwd| / sigma on [doom loop, bond vol] gives a
@@ -139,10 +141,10 @@ class PooledModel:
         comp = {}
         for i in names:
             P = np.vstack([pnorm[i][k] for k in DIRECTIONAL])
-            W = np.vstack([np.clip(np.nan_to_num(weight[k]), 0, None) for k in DIRECTIONAL])
+            W = np.vstack([(np.nan_to_num(weight[k]) > 0).astype(float) for k in DIRECTIONAL])   # in or out
             W = np.where(np.isnan(P), 0, W)
             with np.errstate(all="ignore"):
-                cn = np.where(W.sum(0) > 0, np.nansum(np.nan_to_num(P) * W, 0) / W.sum(0), 0.0)
+                cn = np.nansum(np.nan_to_num(P) * W, 0)                 # sum of the included forecasts
             cn[np.isnan(P).all(0)] = np.nan
             comp[i] = cn * sig[i]
 
@@ -188,7 +190,7 @@ class PooledModel:
             league.append({"key": k, "label": LABELS[k], "pooled_ic": ic, "ic_dev": ic_dev, "ic_holdout": ic_ho,
                            "t": ic * math.sqrt(ok.sum() / h) if ok.sum() else np.nan, "n": int(ok.sum()),
                            "slope_now": float(slope[k][-1]) if not np.isnan(slope[k][-1]) else np.nan,
-                           "weight_now": float(max(np.nan_to_num(weight[k][-1]), 0))})
+                           "weight_now": float(np.nan_to_num(weight[k][-1]) > 0)})
         tot = sum(l["weight_now"] for l in league) or 1.0
         for l in league:
             l["weight_now"] /= tot
@@ -204,7 +206,7 @@ def analyse(name: str, data: dict, pm: PooledModel, dates: np.ndarray,
     t = int(np.flatnonzero(~np.isnan(x) & ~np.isnan(data["vol"]))[-1])
     comp = pm.comp[name]
 
-    wt_now = {k: (float(max(np.nan_to_num(pm.weight[k][t]), 0)) if not np.isnan(pm.pred[name][k][t]) else 0.0)
+    wt_now = {k: (float(np.nan_to_num(pm.weight[k][t]) > 0) if not np.isnan(pm.pred[name][k][t]) else 0.0)
               for k in DIRECTIONAL}
     tot = sum(wt_now.values()) or 1.0
     reads = []
@@ -288,6 +290,7 @@ def analyse(name: str, data: dict, pm: PooledModel, dates: np.ndarray,
         "carry_bp_yr": carry_ann, "carry_eq_bp": carry_eq,
         "policy_pricing_bp": float(data["policy_pricing"][t]) if not np.isnan(data["policy_pricing"][t]) else None,
         "ev_bp": ev, "ev_total_bp": total, "ev_pnl": total * dv01,
+        "edge_direction": (-ev / sig) if sig > 0 else 0.0, "edge_carry": (carry_eq / sig) if sig > 0 else 0.0,
         "p_fall": _phi(-ev / sig) * 100 if sig > 0 else np.nan, "edge": edge,
         "model_side": inst.falls_side if edge > 0 else inst.rises_side,
         "full_risk_dv01": full_dv01, "model_dv01": full_dv01 * min(abs(edge) / 0.5, 1.0),
@@ -323,6 +326,38 @@ def _fv_evidence(ind, dates):
     return evidence(store, dates, HOLDOUT_START) if store else None
 
 
+def _strength_pctl(series: dict, key: str, now: float) -> float:
+    """Percentile of |now| among every past month's |value| of `key`, pooled across instruments."""
+    h = np.concatenate([np.abs(s[key][~np.isnan(s[key])]) for s in series.values()])
+    return float((h < abs(now)).mean() * 100) if len(h) else np.nan
+
+
+def _view_1m(ind: dict, dates: np.ndarray, res: dict) -> dict:
+    """One-month view, only for instruments whose data is current (latest month on the panel):
+    monthly-only series (euro spreads from ECB averages) would be stale for a 1-month call."""
+    from . import conviction as CV
+    pm1 = PooledModel.fit(ind, h=1)
+    series1 = CV.signal_series(pm1, ind, 1)
+    cal1 = CV.calibrate(series1, dates, HOLDOUT_START)
+    latest = max(r["asof"] for r in res.values())
+    out = {}
+    for n, d in ind.items():
+        inst = INSTRUMENTS[n]
+        if res[n]["asof"] != latest:
+            out[n] = {"available": False, "reason": f"data only to {res[n]['asof']} (monthly source)"}
+            continue
+        t = int(np.flatnonzero(~np.isnan(d["x"]) & ~np.isnan(d["vol"]))[-1])
+        sig = float(pm1.sig[n][t] * np.nan_to_num(pm1.risk_mult[n][t], nan=1.0))
+        ev = float(np.nan_to_num(pm1.comp[n][t]))
+        carry = float(np.nan_to_num(d["carry"][t])) / 12 / inst.duration
+        edge = (-ev + carry) / sig if sig > 0 else 0.0
+        cv = CV.today(n, edge, series1, cal1)
+        out[n] = {"available": True, "ev_bp": ev, "carry_bp": carry, "sigma_bp": sig, "edge": edge,
+                  "side": inst.falls_side if edge > 0 else inst.rises_side, "tier": cv["tier"], "pctl": cv["pctl"],
+                  "validated": CV.validated(cv["tier"], cal1)}
+    return {"by_inst": out, "table_holdout": cal1["table_holdout"]}
+
+
 def analyse_all(ind: dict, dates: np.ndarray, stress_rows: list | None = None):
     from . import conviction as CV
     HOLDOUT_IDX[0] = int(np.searchsorted(dates, np.datetime64(HOLDOUT_START + "-01", "D")))
@@ -333,10 +368,17 @@ def analyse_all(ind: dict, dates: np.ndarray, stress_rows: list | None = None):
     for n in res:
         res[n]["conviction"] = CV.today(n, res[n]["edge"], series, cal)
         res[n]["conviction"]["driver"] = CV.driver(res[n])
+        res[n]["conviction"]["validated"] = CV.validated(res[n]["conviction"]["tier"], cal)
+        res[n]["direction_pctl"] = _strength_pctl(series, "edge_direction", res[n]["edge_direction"])
+        res[n]["carry_pctl"] = _strength_pctl(series, "edge_carry", res[n]["edge_carry"])
+    v1 = _view_1m(ind, dates, res)
+    for n in res:
+        res[n]["view_1m"] = v1["by_inst"][n]
     res = dict(sorted(res.items(), key=lambda kv: -np.nan_to_num(kv[1]["conviction"]["pctl"])))
     meta = {"league": pm.league, "risk_ic": pm.risk_ic,
             "risk_beta": dict(zip(["intercept"] + RISK_FEATURES, pm.risk_beta.tolist())),
-            "holdout_start": HOLDOUT_START,
+            "holdout_start": HOLDOUT_START, "combine": "sum of positive-IC indicator forecasts",
+            "calibration_1m_holdout": v1["table_holdout"],
             "fv_evidence": _fv_evidence(ind, dates),
             "calibration": {"table": cal["table"], "table_dev": cal["table_dev"], "table_holdout": cal["table_holdout"], "since": cal["since"], "n_signals": cal["n_signals"],
                             "tiers": CV.TIERS,

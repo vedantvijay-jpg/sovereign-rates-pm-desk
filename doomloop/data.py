@@ -298,6 +298,24 @@ def epu() -> dict[str, pd.Series]:
     return out
 
 
+def tec10_daily(start: str = "2025-01-01") -> pd.Series:
+    """France TEC 10 (daily, %) from the Banque de France Webstat API, sorted, since `start`."""
+    import os
+    url = C.TEC10_EXPORT.format(start=start)
+    key = os.environ.get(C.TEC10_ENV_KEY)
+    headers = {**UA, **({"Authorization": f"Apikey {key}"} if key else {})}
+    def fetch():
+        r = requests.get(url, headers=headers, timeout=C.HTTP_TIMEOUT)
+        if r.status_code in (401, 403):
+            raise DataError(f"Webstat refused the request ({r.status_code}): API key missing or invalid")
+        r.raise_for_status()
+        return r.content
+    body = _fetch_cached(url, ".json", fetch, _check_text, C.FETCH_RETRIES)
+    rows = json.loads(body)
+    s = pd.Series({pd.Timestamp(x["time_period_end"][:10]): x["obs_value"] for x in rows})
+    return _clean(s, "TEC 10")
+
+
 SOURCES = {"ust": ust, "yahoo": yahoo, "fred": fred, "ecb": ecb, "boe": boe, "buba": bundesbank, "mof": mof}
 
 
@@ -508,6 +526,17 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
             spliced, gap = splice_tail(M[k], dm, C.SPLICE_MONTHS)
             SPLICE_GAP[k] = gap
             M[k] = spliced.reindex(midx)
+    # France: months after the latest ECB value come from the daily TEC 10 (see config.TEC10_EXPORT)
+    tec = None
+    try:
+        start = str((M["FR 10Y"].last_valid_index() - pd.DateOffset(months=C.SPLICE_MONTHS + 1)).date())
+        tec = tec10_daily(start)
+        spliced, gap = splice_tail(M["FR 10Y"], monthly(tec[:common_end]).reindex(midx), C.SPLICE_MONTHS)
+        SPLICE_GAP["FR 10Y"] = gap
+        M["FR 10Y"] = spliced.reindex(midx)
+    except Exception as e:
+        log.warning("TEC 10 unavailable (%s): French 10Y stays on the ECB monthly series", e)
+        FAILED["TEC 10"] = str(e)[:300]
     for k in C.EXTRA_DAILY:
         M[k] = monthly(Dc[k]).reindex(midx)
     for c in C.CISS:
@@ -561,6 +590,7 @@ def build(force: bool = False, verbose: bool = True) -> tuple[Panel, Panel]:
     for c, s_ in my.items(): fresh[f"monthly_yield:{c} 10Y"] = _last(s_)
     for c, s_ in ciss.items(): fresh[f"daily:CISS {c}"] = _last(s_)
     for t_, s_ in px.items(): fresh[f"daily:{t_}"] = _last(s_)
+    fresh["daily:TEC 10 (France)"] = _last(tec)
     for key, cat in (("cpi", "monthly_macro:CPI"), ("unemp", "monthly_macro:UNEMP"), ("short", "monthly_macro:3M rate"),
                      ("hicp", "monthly_macro:HICP"), ("sovhold", "monthly_ecb:Bank home bias"),
                      ("target2", "monthly_ecb:TARGET2"), ("epu", "monthly_macro:EPU"),

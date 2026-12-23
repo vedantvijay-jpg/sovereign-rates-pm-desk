@@ -41,6 +41,8 @@ jobs:
           key: raw-${{ github.run_id }}
           restore-keys: raw-
       - name: Build (refuses to publish if integrity checks or core-data freshness fail)
+        env:
+          WEBSTAT_API_KEY: ${{ secrets.WEBSTAT_API_KEY }}   # France TEC 10 (Banque de France Webstat)
         run: python run.py --web
       - uses: actions/upload-pages-artifact@v3
         with:
