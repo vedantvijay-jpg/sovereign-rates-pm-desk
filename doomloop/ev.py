@@ -332,6 +332,7 @@ def analyse_all(ind: dict, dates: np.ndarray, stress_rows: list | None = None):
     cal = CV.calibrate(series, dates, HOLDOUT_START)
     for n in res:
         res[n]["conviction"] = CV.today(n, res[n]["edge"], series, cal)
+        res[n]["conviction"]["driver"] = CV.driver(res[n])
     res = dict(sorted(res.items(), key=lambda kv: -np.nan_to_num(kv[1]["conviction"]["pctl"])))
     meta = {"league": pm.league, "risk_ic": pm.risk_ic,
             "risk_beta": dict(zip(["intercept"] + RISK_FEATURES, pm.risk_beta.tolist())),

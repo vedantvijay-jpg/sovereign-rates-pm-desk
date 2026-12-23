@@ -175,7 +175,8 @@ def text_report(res: dict, views: dict, meta: dict, focus: str | None = None) ->
         L.append(f"σ(3m): base {r['sigma_base_bp']:.1f} bp -> calibrated {r['sigma_bp']:.1f} bp "
                  f"(risk regime {r['regime_mult']:.2f}× normal)")
         cv = r["conviction"]
-        L.append(f"CONVICTION: {cv['tier']} — {r['model_side']} edge {abs(r['edge']):.2f}σ is stronger than {cv['pctl']:.0f}% of all past "
+        from .conviction import label as _cvlabel
+        L.append(f"CONVICTION: {_cvlabel(cv, reliability(r['composite_ic'], r['composite_ic_t']))} — {r['model_side']} edge {abs(r['edge']):.2f}σ is stronger than {cv['pctl']:.0f}% of all past "
                  f"signals; signals in this tier hit {cv['exp_hit']:.0f}% with avg {cv['exp_pnl_sigma']:+.2f}σ. "
                  f"Indicator agreement {_f(cv['agreement'], '{:.0%}')} (context only)."
                  + (f" This instrument's own Medium+ calls: {cv['own_hit']:.0f}% hit (n={cv['own_n']})." if cv['own_n'] else ""))
@@ -259,6 +260,7 @@ def ic_heatmap(res: dict):
 
 
 def html_section(res: dict, views: dict, meta: dict, heat_html: str = "") -> str:
+    from .conviction import label as _cvlabel
     rows = []
     for n, r in res.items():
         v = views.get(n, {}); b = blend(r, v.get("expected_bp"), v.get("weight", 0.5))
@@ -267,7 +269,8 @@ def html_section(res: dict, views: dict, meta: dict, heat_html: str = "") -> str
         bcv = conviction_of(b["edge"], meta) if "expected_bp" in v else None
         rows.append(
             f"<tr data-inst='{html.escape(n)}' class='pick'><td><b>{html.escape(n)}</b></td>"
-            f"<td><span class='cv cv-{cv['tier'].lower()}'>{cv['tier']}</span> <span class='se'>{ordinal(cv['pctl'])} pctl</span></td>"
+            f"<td><span class='cv cv-{cv['tier'].lower()}'>{cv['tier']}</span> <span class='se'>{ordinal(cv['pctl'])} pctl"
+            f"{(' · ' + html.escape(_cvlabel(cv, rel).split(' · ', 1)[1])) if ' · ' in _cvlabel(cv, rel) else ''}</span></td>"
             f"<td>{_f(cv['exp_hit'], '{:.0f}%')} / {_f(cv['exp_pnl_sigma'], '{:+.2f}σ')}</td><td>{r['level_bp']:.1f}</td>"
             f"<td>{(_f(r['fair_value']['lasso']['gap'], '{:+.0f}') + ' / ' + _f(r['fair_value']['factor']['gap'], '{:+.0f}')) if r.get('fair_value') else '–'}</td>"
             f"<td>{r['ev_bp']:+.1f}</td><td>{r['sigma_bp']:.1f}</td><td>{r['regime_mult']:.2f}×</td><td>{r['carry_eq_bp']:+.1f}</td>"
@@ -304,6 +307,9 @@ def html_section(res: dict, views: dict, meta: dict, heat_html: str = "") -> str
     calib = (f"<b class='h3'>How conviction is defined, and whether it has worked</b>"
              f"<table class='num'><thead><tr><th>Tier</th><th>Strength percentile</th><th>Past signals</th><th>Hit rate</th>"
              f"<th>Avg P&L / trade</th><th>Development (pre-{hs})</th><th>Holdout ({hs}+)</th></tr></thead><tbody>{crows}</tbody></table>"
+             f"<p class='note'>The tiers are not guaranteed to be ordered: compare hit rate, average P&L and the number of signals in each. "
+             f"A tier marked <i>carry-driven</i> gets its strength mostly from carry (yield earned net of funding), not from a forecast "
+             f"of the spread; <i>no directional edge</i> means the instrument's own composite signal has shown no out-of-sample skill.</p>"
              f"<p class='note'>Strength = today's edge (EV incl. carry ÷ σ) ranked against all {cal['n_signals']:,} signals the model has produced "
              f"since {cal['since']}, walk-forward, so each past signal was ranked only against what came before it. The hit rate and P&L are what those signals "
              f"actually earned over the next 3 months. Indicator agreement was tested and did not separate winners from losers, so it is shown for context only. "
@@ -370,7 +376,7 @@ function render(n){
   $("pm-inst").value = n;
   const pp = r.policy_pricing_bp;
   const cv = r.conviction;
-  $("pm-head").innerHTML = `<span class="cv cv-${cv.tier.toLowerCase()}">${cv.tier} conviction</span> <b>${n}</b> · ${r.model_side} · level ${fmt(r.level_bp)} bp (${r.asof}) · σ<sub>3m</sub> ${fmt(r.sigma_bp)} bp (risk regime ${fmt(r.regime_mult,2)}×) · carry ${fmt(r.carry_bp_yr,0)} bp/yr`
+  $("pm-head").innerHTML = `<span class="cv cv-${cv.tier.toLowerCase()}">${cv.tier} conviction</span>${cv.driver && cv.tier !== "Noise" ? ` <span class="se">${cv.driver === "carry and direction" ? "carry and direction" : cv.driver + "-driven"}</span>` : ""} <b>${n}</b> · ${r.model_side} · level ${fmt(r.level_bp)} bp (${r.asof}) · σ<sub>3m</sub> ${fmt(r.sigma_bp)} bp (risk regime ${fmt(r.regime_mult,2)}×) · carry ${fmt(r.carry_bp_yr,0)} bp/yr`
     + (pp===null ? "" : ` · market prices <b>${fmt(pp,0,true)} bp</b> of ${pp>0?"hikes":"cuts"} vs policy`);
   let h = "<table class='num'><thead><tr><th>Indicator</th><th>Reading</th><th>Pctl</th><th>EV (bp)</th><th>OOS IC</th><th>Hit</th><th>Wt</th><th>Same-quintile history</th><th>Quality</th></tr></thead><tbody>";
   for (const d of r.indicators){

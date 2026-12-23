@@ -50,9 +50,9 @@ For each instrument the sheet reports the expected 3-month move, P(level falls),
 * For each instrument the dashboard shows FV, the gap, its half-life, the in-sample 3-month convergence, the selected drivers with their contributions and 12-month FV attribution, and the factor loadings.
 * **Out of sample, gaps have *not* reliably closed** (pooled IC of gap vs the next move: +0.04 at 3 months, about 0 at 12 months; negative would mean closing). Fair value is therefore context for your thesis, not a timing signal. As indicators, the gaps get composite weight only if they earn it.
 
-**Holdout:** signals from 2019 onwards are reported separately, in both the indicator league and the conviction tiers. Trend, value and TARGET2 hold up out of sample. The High tier is validated (2019+: 65% hit, +0.37σ per trade). The tiers below it don't separate cleanly in the holdout.
+**Holdout:** signals from 2019 onwards are reported separately, in both the indicator league and the conviction tiers. Trend, value and TARGET2 hold up out of sample. The conviction tiers are **not** validated: since cross-currency carry was netted of funding costs (23 Dec 2026), the High tier's holdout record is 57% hit and −0.16σ per trade over 51 signals, behind Medium (64%, +0.15σ, n=188). The earlier "65% hit" figure was inflated by counting the whole UK-DE and US-DE yield spread as carry. The dashboard and the Marketpad widget show the live figures from each build; treat a tier as a ranking of signal strength, not a promise of hit rate.
 
-Data notes: US yields come from the official Treasury curve. Policy rates are BoE Bank Rate (UK), the 3M T-bill (US) and the OECD 3M rate (euro area, Japan). The UK's policy-pricing tenor is 5Y, because no free BoE 2Y series was found. Euro-area spreads before 1999 are excluded.
+Data notes: US yields come from the official Treasury curve. Policy rates are BoE Bank Rate (UK), the 3M T-bill (US) and the OECD 3M rate (euro area, Japan). Carry on cross-currency spreads (UK-DE, US-DE) is each leg's yield minus its own short rate; on same-currency spreads it is the yield spread. Roll-down is not modelled. The UK's policy-pricing tenor is 5Y, because no free BoE 2Y series was found. Euro-area spreads before 1999 are excluded.
 
 ```bash
 cp views.example.toml views.toml           # your standing views

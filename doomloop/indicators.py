@@ -53,12 +53,31 @@ class Instrument:
         return 100 * (P[self.legs[0]] - P[self.legs[1]])
 
     def carry_bp(self, P: Panel) -> np.ndarray:
-        """Annual carry (bp of notional) earned by the side that profits when x falls."""
+        """Annual carry (bp of notional) earned by the side that profits when x falls.
+
+        Spreads: long the high-yielder, short the low-yielder. Within one currency both legs are
+        funded at the same short rate, so carry is the yield spread. Across currencies (UK-DE,
+        US-DE) each leg is funded (or FX-hedged) at its own short rate, so carry is
+        (y_a - short_a) - (y_b - short_b): the yield spread minus the short-rate differential.
+        Roll-down is not modelled."""
         if self.kind == "spread":
-            return self.level(P)  # long the high-yielder, short the low-yielder
+            ca, cb = (_ccy(leg.split()[0]) for leg in self.legs)
+            if ca != cb:
+                return 100 * ((P[self.legs[0]] - P[f"POLICY {_policy(ca)}"])
+                              - (P[self.legs[1]] - P[f"POLICY {_policy(cb)}"]))
+            return self.level(P)
         if self.kind == "outright":
             return 100 * (P[self.legs[0]] - P[f"POLICY {self.country}"])  # receive 10Y, pay 3M
         return np.full(len(P.dates), np.nan)  # DV01-neutral curve trade: carry not modelled
+
+
+def _ccy(country: str) -> str:
+    return "EUR" if country in C.EURO else country
+
+
+def _policy(ccy: str) -> str:
+    """Panel column suffix of a currency's short rate (euro: the German/euro-area 3M rate)."""
+    return "DE" if ccy == "EUR" else ccy
 
 
 def _spread(n, c, legs, **kw): return Instrument(n, "spread", c, legs, macro_countries=(c,), **kw)

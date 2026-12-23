@@ -27,6 +27,15 @@
     const late = (m.freshness && m.freshness.late) || [];
     const doom = Object.values(m.doom || {}).sort((a, b) => (b.score || 0) - (a.score || 0));
     const top = I.filter(r => r.conviction.tier !== "Noise").slice(0, 6);
+    const hs = (m.holdout_start || "2019").slice(0, 4);
+    const hi = ((m.calibration || {}).table_holdout || []).find(r => r.tier === "High");
+    const hiTxt = hi ? `High hit ${hi.hit.toFixed(0)}% over ${hi.n} signals since ${hs}, ${f(hi.avg_pnl_sigma, 2)}&sigma; per trade; tiers are not guaranteed to be ordered` : "";
+    const drv = cv => cv.driver && cv.tier !== "Noise" ? ` <span class="small">${cv.driver === "carry and direction" ? "carry + direction" : cv.driver + "-driven"}</span>` : "";
+    const esc = s => String(s || "").replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
+    const extra = c => [c.notes ? esc(c.notes) : "",
+      ...(c.corrections || []).map(k => `${esc(k.type)} ${esc(k.date)}: ${esc(k.field)} ${esc(k.old)} &rarr; ${esc(k.new)} (${esc(k.reason)})`),
+      (c.links || []).map(u => `<a href="${esc(u)}">${esc(u.split("//")[1].split("/")[0])}</a>`).join(" &middot; ")]
+      .filter(Boolean).map(t => `<br><span class="small">${t}</span>`).join("");
     const B = m.book || { open: [], closed: [] };
     const calls = [...B.open.map(c => ({ ...c, st: "Open" })), ...B.closed.map(c => ({ ...c, st: "Closed" }))];
     const pnlTotal = calls.reduce((a, c) => a + (c.pnl_bp || 0), 0);
@@ -34,21 +43,21 @@
       ${calls.length ? `<p><b>My calls: live P&amp;L</b> <span class="small">(paper, marked to market incl. carry; total ${f(pnlTotal, 1)}bp)</span></p>
       <table><tr><th>Call</th><th>Opened</th><th>Entry</th><th>Now</th><th>Target / stop</th><th>P&amp;L</th><th>Model's reason</th><th>My reasons</th></tr>
         ${calls.map(c => `<tr><td>${c.instrument} ${c.side}</td><td>${c.entry_date}</td><td>${c.entry_level_bp ? f(+c.entry_level_bp, 0, false) : `<span class="small">${c.entry_date} close (pending)</span>`}</td>
-          <td>${c.st === "Open" ? f(c.level_now, 1, false) + ` <span class="small">${c.asof}</span>` : `closed ${c.exit_date} (${c.exit_reason})`}</td>
+          <td>${c.st === "Open" ? f(c.level_now, 1, false) + ` <span class="small">${c.stale ? esc(c.mark_source) : c.asof}</span>` : `closed ${c.exit_date} (${c.exit_reason})`}</td>
           <td>${c.target_bp ? f(+c.target_bp, 0, false) : "&ndash;"} / ${c.stop_bp ? f(+c.stop_bp, 0, false) : "&ndash;"}</td>
-          <td><b>${f(c.pnl_bp, 1)}bp</b></td>
+          <td><b>${f(c.pnl_bp, 1)}bp</b>${c.st === "Closed" && c.move_bp !== undefined ? `<br><span class="small">spread ${f(c.move_bp, 1)}, carry ${f(c.carry_bp, 1)}</span>` : ""}</td>
           <td class="small">${c.model_short || c.conviction_at_entry}</td>
-          <td class="small">${c.my_view || c.thesis}</td></tr>`).join("")}</table>
+          <td class="small">${esc(c.my_view || c.thesis)}${extra(c)}</td></tr>`).join("")}</table>
       <p class="small">Model's reason = the model's own reading at entry (it has no issuance, debt-maturity or political data). My reasons = my discretionary view.</p>` : ""}
       ${late.length ? `<div class="warn">&#9888; ${late.length} data source(s) are late; some readings may be stale.</div>` : ""}
       <p><b>Doom-loop regime</b> <span class="small">(sovereign and bank stress both elevated and moving together)</span></p>
       <table><tr><th>Country</th><th>Regime</th><th>Score</th><th>Bank stress (z)</th><th>As of</th></tr>
         ${doom.map(c => `<tr><td>${c.name}</td><td><span class="tag ${cls(c.regime)}">${c.regime}</span></td>
           <td>${f(c.score, 2, false)}</td><td>${f(c.bank_stress, 2)}</td><td>${c.asof || "&ndash;"}</td></tr>`).join("")}</table>
-      <p><b>Model calls above Noise</b> <span class="small">(conviction = signal strength vs every past model signal; High historically hit ~65% in 2019&ndash;26)</span></p>
+      <p><b>Model calls above Noise</b> <span class="small">(conviction = signal strength vs every past model signal${hiTxt ? "; " + hiTxt : ""})</span></p>
       <table><tr><th>Instrument</th><th>Model call</th><th>Conviction</th><th>Level (bp, month avg, ECB Bund basis)</th><th>Edge</th><th>FV gap</th><th>As of</th></tr>
         ${top.map(r => `<tr><td>${r.name}</td><td>${r.model_side}</td>
-          <td><span class="tag ${r.conviction.tier === "High" ? "high" : ""}">${r.conviction.tier}</span></td>
+          <td><span class="tag ${r.conviction.tier === "High" ? "high" : ""}">${r.conviction.tier}</span>${drv(r.conviction)}</td>
           <td>${f(r.level_bp, 1, false)}</td><td>${f(r.edge, 2)}&sigma;</td>
           <td>${r.fair_value ? f(r.fair_value.lasso.gap, 0) : "&ndash;"}</td><td>${r.asof}</td></tr>`).join("") ||
           `<tr><td colspan="7">No model call above Noise today.</td></tr>`}</table>

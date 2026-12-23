@@ -29,6 +29,27 @@ def tier(pct: float) -> str:
     return next(lbl for th, lbl in TIERS if pct >= th)
 
 
+def driver(r: dict) -> str:
+    """What the edge is made of, seen from the model's side: 'carry', 'direction' or 'carry and direction'
+    (one part more than twice the other). Same rule as the automatic model reason on calls."""
+    sgn = 1 if r["model_side"] == r["falls_side"] else -1
+    carry, ev = sgn * r["carry_eq_bp"], sgn * -r["ev_bp"]
+    if abs(carry) > 2 * abs(ev): return "carry"
+    if abs(ev) > 2 * abs(carry): return "direction"
+    return "carry and direction"
+
+
+def label(cv: dict, quality: str) -> str:
+    """Tier with its driver, e.g. 'High · carry-driven, no directional edge'."""
+    d = cv.get("driver")
+    if not d or cv["tier"] in ("Noise", "n/a"):
+        return cv["tier"]
+    s = f"{cv['tier']} · {d}-driven" if d != "carry and direction" else f"{cv['tier']} · carry and direction"
+    if d == "carry" and quality in ("No edge", "Weak", "n/a"):
+        s += ", no directional edge"
+    return s
+
+
 def signal_series(pm, ind: dict, h: int) -> dict:
     """Walk-forward edge, side, realised P&L (sigma units) and agreement per instrument."""
     out = {}
