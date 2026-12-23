@@ -1,3 +1,4 @@
 id,field,old,new,date,type,reason
 2,entry_level_bp,191.41,182.92,2026-12-15,correction,"191.41 paired the 14 Dec Bund with a stale gilt yield; re-logged at the 14 Dec close (commits 2d8c37f, fb3d75c)"
 2,entry_level_bp,(pending),182.92,2026-12-23,record,14 Dec close frozen in the call record: BoE 10Y 5.0092% minus Bundesbank 10Y 3.18%
+2,target_bp,161.00,154.00,2026-12-23,dated update,Target aligned to factor fair value on the entry's own series (daily Bundesbank basis): 162.77 on the monthly ECB-basis series minus the 8.63bp gap between the two series = ~154.1 (data of 23 Dec 2026). Not a correction: the stop (206) and entry (182.92) are unchanged.
