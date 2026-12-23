@@ -97,7 +97,33 @@ def test_parse_radiocor_refuses_missing_bond():
         Q.parse_radiocor(CLOSE.replace("scadenza 1 ottobre 2036, ", ""), URL)
 
 
-def test_spread_and_tec10_not_configured():
+def test_spread():
     assert Q.spread_bp(4.61, 4.28) == 33.0
-    with pytest.raises(Q.QuoteError, match="not configured"):
+    assert Q.spread_bp(4.607, 4.28) == 32.7
+
+
+class _Resp:
+    def __init__(self, code, body): self.status_code, self._b = code, body
+    def json(self): return self._b
+    def raise_for_status(self):
+        if self.status_code >= 400: raise RuntimeError(self.status_code)
+
+
+def test_tec10_exact_date_only(monkeypatch):
+    body = {"results": [{"obs_value": 4.607, "time_period_end": "2026-12-22"}]}
+    monkeypatch.setattr(Q.requests, "get", lambda *a, **k: _Resp(200, body))
+    assert Q.tec10("2026-12-22")["yield_pct"] == 4.607
+    monkeypatch.setattr(Q.requests, "get", lambda *a, **k: _Resp(200, {"results": []}))
+    with pytest.raises(Q.QuoteError, match="not published"):
+        Q.tec10("2026-12-24")
+    monkeypatch.setattr(Q.requests, "get", lambda *a, **k: _Resp(401, {}))
+    with pytest.raises(Q.QuoteError, match="API key"):
         Q.tec10("2026-12-22")
+
+
+def test_frit_mark_pairs_same_date(monkeypatch):
+    monkeypatch.setattr(Q, "fetch_radiocor", lambda url: Q.parse_radiocor(CLOSE, URL))
+    monkeypatch.setattr(Q, "tec10", lambda day: {"date": day, "yield_pct": 4.607, "source": f"TEC 10 {day}"})
+    m = Q.frit_mark(URL)
+    assert m["date"] == "2026-12-22" and m["level_bp"] == 32.7
+    assert m["command"][:7] == ["python", "trade.py", "mark", "1", "32.7", "--date", "2026-12-22"] and "--auto" in m["command"]

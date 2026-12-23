@@ -8,10 +8,13 @@ the benchmark bond and its yield, rather than guessing. A mark is only made when
 are for the same date.
 
     python -m doomloop.frit_quotes radiocor <url>     # print the parsed Italy close as JSON
+    python -m doomloop.frit_quotes tec10 2026-12-22   # France TEC 10 for a date
+    python -m doomloop.frit_quotes mark <url>         # both legs for the report's date + the trade.py command
     python -m doomloop.frit_quotes spread 4.61 4.28   # FR-IT in bp
 
-TEC 10: the AFT site refuses automated requests, and the Banque de France Webstat API needs a
-(free) developer key. tec10() raises until that access is configured.
+TEC 10 comes from the Banque de France Webstat API (series FM.D.FR.EUR.FR2.BB.FRMOYTEC10.HSTA,
+the daily TEC 10 that AFT also publishes). The API needs a key; in the cloud environment the
+network proxy adds it to requests to webstat.banque-france.fr, so no key lives in code or config.
 """
 from __future__ import annotations
 
@@ -66,10 +69,23 @@ def fetch_radiocor(url: str) -> dict:
     return parse_radiocor(r.text, url)
 
 
+TEC10_SERIES = "FM.D.FR.EUR.FR2.BB.FRMOYTEC10.HSTA"
+WEBSTAT_OBS = "https://webstat.banque-france.fr/api/explore/v2.1/catalog/datasets/observations/records/"
+
+
 def tec10(day: str) -> dict:
-    """France TEC 10 for a date. Not available until Webstat API access is configured."""
-    raise QuoteError("TEC 10 access is not configured: the AFT site refuses automated requests and the "
-                     "Banque de France Webstat API needs a developer key")
+    """France TEC 10 (%) for exactly this date, or QuoteError (no fallback to another day)."""
+    params = {"refine": f'series_key:"{TEC10_SERIES}"', "where": f'time_period_end = date\'{day}\' AND obs_value IS NOT NULL',
+              "select": "obs_value,time_period_end", "limit": "5"}
+    r = requests.get(WEBSTAT_OBS, params=params, headers={"User-Agent": C.USER_AGENT}, timeout=C.HTTP_TIMEOUT)
+    if r.status_code in (401, 403):
+        raise QuoteError(f"Webstat refused the request ({r.status_code}): API key missing or invalid")
+    r.raise_for_status()
+    rows = [x for x in r.json().get("results", []) if str(x.get("time_period_end"))[:10] == day]
+    if len(rows) != 1:
+        raise QuoteError(f"TEC 10 for {day}: expected one observation, got {len(rows)} (not published yet?)")
+    return {"date": day, "yield_pct": float(rows[0]["obs_value"]),
+            "source": f"Banque de France Webstat TEC 10 ({TEC10_SERIES}), {date.fromisoformat(day):%d %b %Y}"}
 
 
 def spread_bp(fr_pct: float, it_pct: float) -> float:
@@ -77,10 +93,25 @@ def spread_bp(fr_pct: float, it_pct: float) -> float:
     return round(100 * (fr_pct - it_pct), 1)
 
 
+def frit_mark(radiocor_url: str, trade_id: str = "1") -> dict:
+    """Both legs for the Radiocor report's own date. Raises if either is missing."""
+    it = fetch_radiocor(radiocor_url)
+    fr = tec10(it["date"])
+    lvl = spread_bp(fr["yield_pct"], it["yield_pct"])
+    src = (f"France {fr['yield_pct']:.3f}%: {fr['source']}; Italy {it['yield_pct']:.2f}%: {it['source']} ({it['url']}). "
+           "TEC 10 is a constant-maturity rate and the BTP figure is a single bond; timing match not confirmed.")
+    return {"date": it["date"], "level_bp": lvl, "france": fr, "italy": it, "source": src,
+            "command": ["python", "trade.py", "mark", trade_id, f"{lvl:.1f}", "--date", it["date"], "--auto", "--source", src]}
+
+
 def main(argv=None):
     a = argv if argv is not None else sys.argv[1:]
     if a[:1] == ["radiocor"] and len(a) == 2:
         print(json.dumps(fetch_radiocor(a[1]), indent=1))
+    elif a[:1] == ["tec10"] and len(a) == 2:
+        print(json.dumps(tec10(a[1]), indent=1))
+    elif a[:1] == ["mark"] and len(a) == 2:
+        print(json.dumps(frit_mark(a[1]), indent=1))
     elif a[:1] == ["spread"] and len(a) == 3:
         print(spread_bp(float(a[1]), float(a[2])))
     else:
