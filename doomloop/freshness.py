@@ -18,6 +18,15 @@ KNOWN = {"monthly_macro:CPI JP": "OECD monthly series ended 2021; extended with 
 # the dashboard is meaningless without these: a stale one fails the public build
 CRITICAL = {"daily:US 10Y", "daily:UK 10Y", "daily:JP 10Y", "daily:DE 10Y",
             "monthly_yield:IT 10Y", "monthly_yield:FR 10Y"}
+# The Bank of England pauses its yield-curve estimates over Christmas (Dec 2026: no data after
+# 17 Dec). Between 20 Dec and 10 Jan the UK curve may be up to 14 days old without blocking the
+# public build. It is still listed as late, so the dashboard's data warning stays visible.
+HOLIDAY_GRACE = {"daily:UK 10Y", "daily:UK 5Y"}
+HOLIDAY_MAX_AGE = 14
+
+
+def _in_holiday_window(d: date) -> bool:
+    return (d.month == 12 and d.day >= 20) or (d.month == 1 and d.day <= 10)
 
 
 def check(path: Path = ROOT / "data" / "freshness.json") -> dict:
@@ -30,10 +39,14 @@ def check(path: Path = ROOT / "data" / "freshness.json") -> dict:
         cat, name = key.split(":", 1)
         age = (today - date.fromisoformat(last)).days if last else None
         ok = (age is not None and age <= MAX_AGE[cat]) or key in KNOWN
+        grace = (key in HOLIDAY_GRACE and _in_holiday_window(today)
+                 and age is not None and age <= HOLIDAY_MAX_AGE)
         rows.append({"series": name, "category": cat, "last_obs": last, "age_days": age,
-                     "max_age": MAX_AGE[cat], "ok": ok, "critical": key in CRITICAL, "note": KNOWN.get(key, "")})
+                     "max_age": MAX_AGE[cat], "ok": ok, "critical": key in CRITICAL, "note": KNOWN.get(key, ""),
+                     "holiday_grace": grace})
     late = [r for r in rows if not r["ok"]]
-    return {"rows": rows, "late": late, "critical_late": [r for r in late if r["critical"]], "built": d["built"]}
+    return {"rows": rows, "late": late, "built": d["built"],
+            "critical_late": [r for r in late if r["critical"] and not r["holiday_grace"]]}
 
 
 def text(f: dict) -> str:
